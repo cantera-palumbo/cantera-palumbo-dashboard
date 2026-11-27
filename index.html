@@ -976,7 +976,9 @@ function porcentajeTexto(a, b){ return b ? Math.round(a / b * 100) + "%" : "—"
 
 // Las pestañas Cobros y Compras solo aparecen si el script mandó el permiso (columna Permisos
 // de Accesos). Sin permiso, el script tampoco manda esos datos.
+let PERMISOS_ACTUALES = [];
 function prepararCobros(permisos){
+  PERMISOS_ACTUALES = permisos || [];
   const puede = p => (permisos || []).includes(p);
   document.getElementById("tabCobros").style.display = puede("cobros") ? "" : "none";
   document.getElementById("tabCompras").style.display = puede("compras") ? "" : "none";
@@ -1104,8 +1106,6 @@ function renderInsumos(){
       p.compras++; p.cant += c.cantidad; p.pagado += c.subtotal; if(!p.ultima || c.fecha > p.ultima.fecha) p.ultima = c; });
     const lista = Object.values(prov).map(p => Object.assign(p, { promedio: p.cant ? p.pagado / p.cant : 0 })).sort((a,b) => b.pagado - a.pagado);
     const minimo = Math.min(...lista.map(p => p.promedio));
-    // Diferencia real pagada contra el proveedor de menor precio promedio (misma cantidad).
-    const diferencia = lista.reduce((t,p) => t + (p.promedio - minimo) * p.cant, 0);
     const desde = cs.reduce((m,c) => !m || c.fecha < m ? c.fecha : m, "");
     const re = ins === "Piedra bola" ? /bola/i : /arena\s*fina/i;
     const ventas = LINEAS.filter(l => re.test(l.producto || "") && normalizarUnidad(l.unidad) === "m³" && l.fecha >= desde);
@@ -1119,7 +1119,6 @@ function renderInsumos(){
       <div class="panel__sub">Compras en facturas de proveedor desde el ${fechaDiaRs(diaLocalRs(desde))} · unidad en Odoo: ${unidades.length ? unidades.join(", ") : "sin cargar"} · en verde, el de menor precio promedio</div>
       <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Proveedor</th><th class="num">Compras</th><th class="num">Cantidad</th><th class="num">Precio promedio</th><th class="num">Último precio</th><th class="num">Total pagado</th></tr></thead><tbody>${filas}</tbody></table></div>
       <div class="rs-kpis" style="margin:16px 0 0">
-        ${lista.length > 1 ? `<div class="rs-kpi"><div class="rs-kpi__label">Pagado de más vs el más barato</div><div class="rs-kpi__valor">${moneda(diferencia)}</div><span class="rs-kpi__sub">si todo se hubiera comprado al precio promedio del más barato</span></div>` : ""}
         <div class="rs-kpi"><div class="rs-kpi__label">Se vendió a (promedio)</div><div class="rs-kpi__valor">${vM3 ? moneda(vTot / vM3) + " /m³" : "—"}</div><span class="rs-kpi__sub">${vM3 ? vM3.toLocaleString("es-AR", {maximumFractionDigits:1}) + " m³ vendidos desde la misma fecha" : "sin ventas con ese nombre de producto"}</span></div>
       </div></div>`;
   }).join("");
@@ -1812,11 +1811,13 @@ function renderLiquidacion(){
     return;
   }
   const todos = m.items || [];
-  const items = todos.filter(x => !x.ajuste);
+  const items = todos.filter(x => !x.ajuste && !x.anticipo);
   const fuera = items.filter(x => x.incluido === false);
   cont.innerHTML = `<div class="kpis">${kpis(m.estado === "en curso" ? "A liquidar (hasta hoy)" : "A liquidar", m)}
       <div class="kpi"><div class="kpi__label">Pedidos</div><div class="kpi__valor">${items.length - fuera.length}</div><div class="kpi__sub">${fuera.length ? `${plural(fuera.length, "destildado", "destildados")} por ${moneda(fuera.reduce((s,x) => s + x.monto, 0))}` : "Todos incluidos"}</div></div></div>
     ${dudasHtml(todos)}
+    ${anticiposEstadoHtml(m.mes)}
+    ${anticiposDecisionHtml(m, todos)}
     <div class="panel panel--full"><h3>¿Qué se paga en ${nombreMesRs(m.mes, true)}?</h3>
       <div class="panel__sub">Un renglón por pedido con lo cobrado en el mes. Destildá lo que no se paga: se guarda al instante y Franco deja de verlo. Si un pedido figura "en proceso" o con cheque, decidan si se paga ahora o cuando se acredite.</div>
       <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Paga</th><th>Venta</th><th>Pedido</th><th>Cliente</th><th class="num">Vendido</th><th class="num">Cobrado en el mes</th></tr></thead>
@@ -1847,6 +1848,46 @@ function conciliacionHtml(m){
     ${c.anticipos.length ? `<h4 style="margin:14px 0 6px">Se pagó antes de que el cliente pague · ${moneda(suma(c.anticipos))}</h4>
       <div class="panel__sub">No hay que hacer nada: cuando el cliente pague, esto no se vuelve a sumar.</div>${tabla(c.anticipos, "Falta cobrar")}` : ""}
   </div>`;
+}
+
+// Anticipos (hoja Anticipos_Franco): un cliente pagó por adelantado. Si la comisión se paga sobre
+// ese pago, lo que el cliente consume después no vuelve a sumar hasta agotar el saldo.
+function anticiposEstadoHtml(mes){
+  const lista = (COMISION_FRANCO && COMISION_FRANCO.anticipos || []).filter(a => a.decision === "pagado");
+  if(!lista.length) return "";
+  const terminados = lista.filter(a => a.terminadoEn);
+  return `<div class="panel panel--full"${terminados.length ? ' style="border-left:4px solid #c8952b"' : ""}><h3>Anticipos que se están consumiendo</h3>
+    <div class="panel__sub">La comisión de estos anticipos ya se pagó. Lo que el cliente consume contra ese saldo no vuelve a sumar; cuando se agota, lo que compre y pague vuelve a sumar normal.</div>
+    ${terminados.map(a => `<div class="cobro-mes__nota" style="background:#fbf5e6;color:#6b4e12;margin:8px 0"><b>Se terminó el anticipo de ${escaparRs(a.cliente)}</b> en ${nombreMesRs(a.terminadoEn, true)}. Desde ahí, lo que pague vuelve a sumar en la comisión.</div>`).join("")}
+    <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Cliente</th><th>Comisión pagada en</th><th class="num">Anticipo</th><th class="num">Consumido en ${nombreMesRs(mes)}</th><th class="num">Consumido total</th><th class="num">Saldo</th></tr></thead><tbody>${
+      lista.map(a => `<tr><td>${escaparRs(a.cliente)}${a.nota ? ` <span class="rs-chip" title="${escaparRs(a.nota)}">nota</span>` : ""}</td><td>${nombreMesRs(a.mes, true)}${a.liquidadoAfuera ? " (fuera del panel)" : ""}</td>
+        <td class="num">${moneda(a.monto)}</td><td class="num">${moneda((a.consumidoPorMes || {})[mes] || 0)}</td><td class="num">${moneda(a.consumido)}</td><td class="num"><b>${moneda(a.saldo)}</b></td></tr>`).join("")
+    }</tbody></table></div></div>`;
+}
+
+function anticiposDecisionHtml(m, todos){
+  const lista = todos.filter(x => x.anticipo);
+  if(!lista.length) return "";
+  return `<div class="panel panel--full" style="border-left:4px solid #c8952b"><h3>Anticipos recibidos en ${nombreMesRs(m.mes, true)}: ¿se paga la comisión ahora?</h3>
+    <div class="panel__sub">El cliente pagó por adelantado. <b>Pagar ahora:</b> el anticipo entra en la base de este mes y lo que el cliente consuma después no vuelve a sumar hasta agotarlo. <b>A medida que consume:</b> el anticipo no entra y le suma cada pedido cuando se entrega y se cobra. Decidirlo antes de liquidar.</div>
+    <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Cliente</th><th class="num">Anticipo</th><th>Decisión</th></tr></thead><tbody>${
+      lista.map(x => { const i = todos.indexOf(x); return `<tr${x.incluido ? "" : ' class="cm-no"'}><td>${escaparRs(x.cliente)}</td><td class="num">${moneda(x.monto)}</td><td style="white-space:nowrap">${
+        x.decision === "pagado" ? `<b>Se paga en este mes</b> · <a href="#" onclick="decidirAnticipo('${m.mes}', ${i}, 'PENDIENTE'); return false;">deshacer</a>`
+        : x.decision === "no" ? `A medida que consume · <a href="#" onclick="decidirAnticipo('${m.mes}', ${i}, 'PENDIENTE'); return false;">deshacer</a>`
+        : `<button type="button" class="btn-descarga" onclick="decidirAnticipo('${m.mes}', ${i}, 'SI')">Pagar ahora</button>
+           <button type="button" class="btn-descarga" onclick="decidirAnticipo('${m.mes}', ${i}, 'NO')">A medida que consume</button>`}</td></tr>`; }).join("")
+    }</tbody></table></div></div>`;
+}
+
+// La decisión cambia qué pedidos suman (lo consumido sale), así que se recarga todo del script.
+async function decidirAnticipo(clave, i, estado){
+  const m = mesesComision().find(x => x.mes === clave), x = m && m.items[i];
+  if(!x) return;
+  try{
+    const r = await llamarScript("tildar", { token: leerSesion(), mes: clave, sistema: x.sistema, ref: x.ref, estado });
+    if(r.error) throw new Error(r.error === "sesion" ? "Tu sesión venció. Ingresá de nuevo." : r.error);
+  }catch(err){ alert("No se pudo guardar: " + err.message); return; }
+  cargar();
 }
 
 // Ajustes de meses ya liquidados que se ofrecen en este mes. Cada uno se decide aparte.
@@ -1962,6 +2003,7 @@ function renderComision(){
     }).join("");
     // Lo vendido que todavía no se cobró: le va a sumar en el mes en que el cliente pague.
     const pend = COMISION_FRANCO.pendientes || [];
+    const avisoMes = PERMISOS_ACTUALES.includes("comisiones") ? "" : `<div class="rs-nota" style="margin-top:0">El mes en curso se informa cuando la gerencia lo liquida. Lo que tus clientes paguen de lo pendiente de cobro te suma en el mes en que lo pagan.</div>`;
     const totPend = pend.reduce((s,x) => s + x.pendiente, 0);
     const pendiente = pend.length ? `<details class="cobro-mes"><summary class="cobro-mes__resumen">
         <div class="cobro-mes__titulo">Vendido pendiente de cobro</div>
@@ -1971,7 +2013,7 @@ function renderComision(){
           <thead><tr><th>Venta</th><th>Pedido</th><th>Cliente</th><th class="num">Días</th><th class="num">Vendido</th><th class="num">Falta cobrar</th></tr></thead>
           <tbody>${pend.map(x => `<tr><td>${fechaCorta(x.fecha)}</td><td>${escaparRs(x.ref)}</td><td>${escaparRs(x.cliente)}</td><td class="num">${diasDesde(x.fecha)}</td><td class="num">${moneda(x.vendido)}</td><td class="num">${moneda(x.pendiente)}</td></tr>`).join("")}</tbody>
         </table></div></div></details>` : "";
-    cont.innerHTML = tarjetas + pendiente + `<div class="rs-nota" style="margin-top:0">La comisión se paga sobre lo vendido y cobrado: suma lo que pagan los clientes con Oportunidad de Franco Ganada en el CRM, lo cargue quien lo cargue, desde el momento en que se creó la oportunidad (las compras anteriores no suman); las cuentas que le pasaron, desde la fecha acordada; y los pedidos que cargó él. Cada pago del cliente cancela primero lo más viejo que debe; lo pagado en el mostrador cuenta el mismo día. Tramos: hasta $18M 2,5% · hasta $30M 3% · más de $30M 3,5%, sobre todo lo cobrado en el mes.${COMISION_FRANCO.ultimoPago ? ` Último pago registrado en Odoo: ${fechaCorta(COMISION_FRANCO.ultimoPago)}.` : ""}</div>`;
+    cont.innerHTML = avisoMes + tarjetas + pendiente + `<div class="rs-nota" style="margin-top:0">La comisión se paga sobre lo vendido y cobrado: suma lo que pagan los clientes con Oportunidad de Franco Ganada en el CRM, lo cargue quien lo cargue, desde el momento en que se creó la oportunidad (las compras anteriores no suman); las cuentas que le pasaron, desde la fecha acordada; y los pedidos que cargó él. Cada pago del cliente cancela primero lo más viejo que debe; lo pagado en el mostrador cuenta el mismo día. Tramos: hasta $18M 2,5% · hasta $30M 3% · más de $30M 3,5%, sobre todo lo cobrado en el mes.${COMISION_FRANCO.ultimoPago ? ` Último pago registrado en Odoo: ${fechaCorta(COMISION_FRANCO.ultimoPago)}.` : ""}</div>`;
   }
 
 
@@ -2603,6 +2645,7 @@ async function cargar(){
       </div>
     `;
 
+    PERMISOS_ACTUALES = data.permisos || [];
     poblarFiltros();
     poblarFiltrosGestion();
     poblarBuscador();
