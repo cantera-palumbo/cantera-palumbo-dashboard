@@ -1242,7 +1242,7 @@ function renderCostos(){
   const costoM3 = m3Mes ? (gastoMes + amortMesPesos) / m3Mes : 0;
 
   const fechaDolar = C.parametros.dolarFecha ? fechaDiaRs(diaLocalRs(C.parametros.dolarFecha)) : "";
-  const aviso = `<div class="rs-nota" style="margin-top:0">Equipos en dólares, sin IVA. Dólar BNA vendedor: <b>${dolar ? moneda(dolar) : "sin dato"}</b>${C.parametros.dolarManual ? " (cargado a mano)" : (fechaDolar ? " (actualizado el " + fechaDolar + ")" : "")}. El valor de cada equipo lo pueden corregir en la hoja <b>Costos_equipos</b>, columna "Valor actual a mano": siempre manda lo que anotan ustedes.</div>`;
+  const aviso = `<div class="rs-nota" style="margin-top:0">Equipos en dólares, sin IVA. Dólar BNA vendedor: <b>${dolar ? moneda(dolar) : "sin dato"}</b>${C.parametros.dolarManual ? " (cargado a mano)" : (fechaDolar ? " (actualizado el " + fechaDolar + ")" : "")}. El valor de cada equipo lo pueden corregir en la hoja <b>Costos_equipos</b>, columna "Valor actual a mano": siempre manda lo que anotan ustedes.${C.urlPlanilla ? ` <a href="${C.urlPlanilla}" target="_blank" rel="noopener" style="font-weight:600;white-space:nowrap;">Abrir la planilla para corregir valores ↗</a><br><span style="font-size:12px;">En la planilla, las pestañas <b style="color:#188038;">verdes</b> se pueden modificar; las <b style="color:#5f6368;">grises</b> las llena el sistema solo y no hay que tocarlas.</span>` : ""}</div>`;
 
   const kpis = `<div class="rs-kpis">
     <div class="rs-kpi"><div class="rs-kpi__label">Valor actual de la flota</div><div class="rs-kpi__valor">${usd(valorFlota)}</div><span class="rs-kpi__sub">${Math.round(eqs.reduce((t,e) => t + e.pct, 0))} equipos${dolar ? " · " + moneda(valorFlota * dolar) : ""}</span></div>
