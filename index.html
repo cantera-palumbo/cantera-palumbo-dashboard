@@ -2016,6 +2016,16 @@ function dudasHtml(lista){
     }</tbody></table></div></div>`;
 }
 
+// Pedidos en duda: del 1 al 14/12/2026 el mostrador de Anchoris cargó con la computadora y el usuario
+// de Franco (se quemó la PC de Anchoris). El 14/12 se pasaron a "Anchoris admin" los pedidos de
+// clientes que siempre cargaron otros; estos dos son clientes nuevos y quedaron con Franco hasta
+// confirmar. Solo los ve gerencia (Liquidación y Alertas con permiso de comisiones).
+const PEDIDOS_EN_DUDA = {
+  "S03496": "Edificio Vesta: cliente nuevo, cargado con el usuario de Franco mientras el mostrador de Anchoris usaba su computadora (1 al 14/12). Confirmar si es venta de Franco.",
+  "S03446": "Suri SA: cliente nuevo, cargado con el usuario de Franco mientras el mostrador de Anchoris usaba su computadora (1 al 14/12). Confirmar si es venta de Franco."
+};
+const marcaDuda = ref => PEDIDOS_EN_DUDA[ref] ? ` <b title="${escaparRs(PEDIDOS_EN_DUDA[ref])}" style="color:#9b3d2e;cursor:help;">*</b>` : "";
+
 function renderLiquidacion(){
   const cont = document.getElementById("liqCont");
   const clave = document.getElementById("fLiqMes").value;
@@ -2052,8 +2062,9 @@ function renderLiquidacion(){
       <div class="panel__sub">Un renglón por pedido con lo cobrado en el mes. Destildá lo que no se paga: se guarda al instante y Franco deja de verlo. Si un pedido figura "en proceso" o con cheque, decidan si se paga ahora o cuando se acredite.</div>
       <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Paga</th><th>Venta</th><th>Pedido</th><th>Cliente</th><th class="num">Vendido</th><th class="num">Cobrado en el mes</th></tr></thead>
         <tbody>${items.map(x => { const i = todos.indexOf(x); return `<tr${x.incluido === false ? ' class="cm-no"' : ""}><td><input type="checkbox" ${x.incluido === false ? "" : "checked"} onchange="tildarItem('${m.mes}', ${i}, this)" aria-label="Pagar ${escaparRs(x.ref)}"></td>
-          <td>${fechaCorta(x.fecha)}</td><td>${escaparRs(x.ref)}</td><td>${escaparRs(x.cliente)}${chipsItem(x)}</td><td class="num">${moneda(x.vendido)}</td><td class="num">${moneda(x.monto)}</td></tr>`; }).join("")}</tbody>
+          <td>${fechaCorta(x.fecha)}</td><td>${escaparRs(x.ref)}${marcaDuda(x.ref)}</td><td>${escaparRs(x.cliente)}${chipsItem(x)}</td><td class="num">${moneda(x.vendido)}</td><td class="num">${moneda(x.monto)}</td></tr>`; }).join("")}</tbody>
         <tfoot><tr class="cm-total"><td colspan="5">Base a liquidar${todos.some(x => x.ajuste && x.incluido) ? " (con ajustes)" : ""}</td><td class="num">${moneda(m.base)}</td></tr></tfoot></table></div>
+      ${items.filter(x => PEDIDOS_EN_DUDA[x.ref]).map(x => `<div class="rs-nota" style="margin-top:8px"><b style="color:#9b3d2e;">*</b> <b>${escaparRs(x.ref)}</b>: ${escaparRs(PEDIDOS_EN_DUDA[x.ref])} Si no es de Franco, destildalo.</div>`).join("")}
       ${ajustesHtml(m, todos)}
       <div style="margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <button type="button" class="btn-descarga" id="btnLiquidar" onclick="liquidarMesPanel('${m.mes}')">Liquidar ${nombreMesRs(m.mes, true)}: ${moneda(m.total)}</button>
@@ -2500,6 +2511,7 @@ function renderAlerta(){
   // Tres pendientes de CRM. Arriba, un resumen con la cantidad de cada uno; abajo, cada pendiente
   // con qué hacer y su tabla a todo el ancho. Solo se muestran los que tienen casos.
   const bloques = [], resumen = [];
+  let extraDudas = 0;
   // filas: lista de filas, o directamente el HTML del <tbody> (para tablas con detalle desplegable).
   const bloque = (n, corto, titulo, queHacer, columnas, filas) => {
     resumen.push(`<div class="al-chip"><b>${n}</b><span>${corto}</span></div>`);
@@ -2541,6 +2553,22 @@ function renderAlerta(){
       lista.length === 1 ? "Cliente con ventas de Franco sin oportunidad en el CRM" : "Clientes con ventas de Franco sin oportunidad en el CRM",
       `Crear la oportunidad en el CRM: desde ese día, todo lo que compre el cliente suma a la comisión de Franco, lo cargue quien lo cargue. ${uno ? "Esta venta" : "Estas ventas"} (${moneda(total)}) ya ${uno ? "cuenta" : "cuentan"} como de Franco porque ${uno ? "la cargó" : "las cargó"} él, y ${uno ? "suma" : "suman"} a la comisión cuando el cliente ${uno ? "la" : "las"} pague. Tocá un cliente para ver sus pedidos.`,
       ["Cliente", "Pedidos", "Último pedido", "Monto"], tbody);
+  }
+
+  // 2 bis) Pedidos en duda (ver PEDIDOS_EN_DUDA). Solo gerencia: Franco no ve dudas.
+  if(PERMISOS_ACTUALES.includes("comisiones")){
+    const dudas = {};
+    LINEAS.filter(l => PEDIDOS_EN_DUDA[l.referencia]).forEach(l => {
+      const d = dudas[l.referencia] = dudas[l.referencia] || { cliente:l.cliente, fecha:l.fecha, total:0 }; d.total += l.total; });
+    const refs = Object.keys(dudas);
+    if(refs.length){
+      extraDudas = refs.length;
+      bloque(refs.length, refs.length === 1 ? "pedido en duda" : "pedidos en duda",
+        refs.length === 1 ? "Pedido de Anchoris en duda: ¿es de Franco?" : "Pedidos de Anchoris en duda: ¿son de Franco?",
+        "Del 1 al 14/12 el mostrador de Anchoris cargó con la computadora y el usuario de Franco. Los pedidos de clientes que siempre compraban por mostrador ya se pasaron a Anchoris admin; estos son de clientes nuevos y siguen sumando para Franco hasta que se confirme. Si no son de él, cambiar el Comercial en Odoo o destildarlos en Liquidación. Franco no ve este aviso.",
+        ["Cliente", "Pedido", "Fecha", "Monto"],
+        refs.map(r => [escaparRs(dudas[r].cliente), escaparRs(r) + marcaDuda(r), fechaCorta(dudas[r].fecha), moneda(dudas[r].total)]));
+    }
   }
 
   // 3) Clientes a los que Franco les cargó ventas pero cuya oportunidad no está Ganada
@@ -2599,6 +2627,7 @@ function renderAlerta(){
     rb(R.perdidasSinRazon, "perdidas sin razón", "Perdidas sin razón",
       "Cargar la razón de pérdida: sirve para saber por qué no se cierra.", ["Tarjeta", "Etapa"], t => [tj(t), escaparRs(t.etapa)]);
   }
+  extra += extraDudas;
   if(extra){
     document.getElementById("contadorAlertas").style.display = "inline-block";
     document.getElementById("contadorAlertas").textContent = totalAlertas + extra;
