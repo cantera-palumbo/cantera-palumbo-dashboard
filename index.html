@@ -2026,6 +2026,21 @@ const PEDIDOS_EN_DUDA = {
 };
 const marcaDuda = ref => PEDIDOS_EN_DUDA[ref] ? ` <b title="${escaparRs(PEDIDOS_EN_DUDA[ref])}" style="color:#9b3d2e;cursor:help;">*</b>` : "";
 
+// Aviso arriba de Liquidación (la pestaña solo la ve gerencia): los pedidos en duda, se hayan
+// cobrado o no, con su monto vendido.
+function pedidosEnDudaHtml(){
+  const dudas = {};
+  LINEAS.filter(l => PEDIDOS_EN_DUDA[l.referencia]).forEach(l => {
+    const d = dudas[l.referencia] = dudas[l.referencia] || { cliente:l.cliente, fecha:l.fecha, total:0 }; d.total += l.total; });
+  const refs = Object.keys(dudas);
+  if(!refs.length) return "";
+  return `<div class="panel panel--full" style="border-left:4px solid #9b3d2e"><h3>Pedidos de Anchoris en duda: ¿son de Franco? <b style="color:#9b3d2e;">*</b></h3>
+    <div class="panel__sub">Del 1 al 14/12 el mostrador de Anchoris cargó con la computadora y el usuario de Franco. Los pedidos de clientes que siempre compraban por mostrador ya se pasaron a Anchoris admin; estos son de clientes nuevos y siguen sumando para Franco hasta que se confirme. Si no son de él, cambiar el Comercial en Odoo o destildarlos abajo cuando se cobren.</div>
+    <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Cliente</th><th>Pedido</th><th>Fecha</th><th class="num">Vendido</th></tr></thead><tbody>${
+      refs.map(r => `<tr><td><b>${escaparRs(dudas[r].cliente)}</b></td><td>${escaparRs(r)}${marcaDuda(r)}</td><td>${fechaCorta(dudas[r].fecha)}</td><td class="num">${moneda(dudas[r].total)}</td></tr>`).join("")
+    }</tbody></table></div></div>`;
+}
+
 function renderLiquidacion(){
   const cont = document.getElementById("liqCont");
   const clave = document.getElementById("fLiqMes").value;
@@ -2054,6 +2069,7 @@ function renderLiquidacion(){
   const fuera = items.filter(x => x.incluido === false);
   cont.innerHTML = `<div class="kpis">${kpis(m.estado === "en curso" ? "A liquidar (hasta hoy)" : "A liquidar", m)}
       <div class="kpi"><div class="kpi__label">Pedidos</div><div class="kpi__valor">${items.length - fuera.length}</div><div class="kpi__sub">${fuera.length ? `${plural(fuera.length, "destildado", "destildados")} por ${moneda(fuera.reduce((s,x) => s + x.monto, 0))}` : "Todos incluidos"}</div></div></div>
+    ${pedidosEnDudaHtml()}
     ${revisionCRMLiquidacionHtml(m.mes)}
     ${dudasHtml(todos)}
     ${anticiposEstadoHtml(m.mes)}
@@ -2511,7 +2527,6 @@ function renderAlerta(){
   // Tres pendientes de CRM. Arriba, un resumen con la cantidad de cada uno; abajo, cada pendiente
   // con qué hacer y su tabla a todo el ancho. Solo se muestran los que tienen casos.
   const bloques = [], resumen = [];
-  let extraDudas = 0;
   // filas: lista de filas, o directamente el HTML del <tbody> (para tablas con detalle desplegable).
   const bloque = (n, corto, titulo, queHacer, columnas, filas) => {
     resumen.push(`<div class="al-chip"><b>${n}</b><span>${corto}</span></div>`);
@@ -2553,22 +2568,6 @@ function renderAlerta(){
       lista.length === 1 ? "Cliente con ventas de Franco sin oportunidad en el CRM" : "Clientes con ventas de Franco sin oportunidad en el CRM",
       `Crear la oportunidad en el CRM: desde ese día, todo lo que compre el cliente suma a la comisión de Franco, lo cargue quien lo cargue. ${uno ? "Esta venta" : "Estas ventas"} (${moneda(total)}) ya ${uno ? "cuenta" : "cuentan"} como de Franco porque ${uno ? "la cargó" : "las cargó"} él, y ${uno ? "suma" : "suman"} a la comisión cuando el cliente ${uno ? "la" : "las"} pague. Tocá un cliente para ver sus pedidos.`,
       ["Cliente", "Pedidos", "Último pedido", "Monto"], tbody);
-  }
-
-  // 2 bis) Pedidos en duda (ver PEDIDOS_EN_DUDA). Solo gerencia: Franco no ve dudas.
-  if(PERMISOS_ACTUALES.includes("comisiones")){
-    const dudas = {};
-    LINEAS.filter(l => PEDIDOS_EN_DUDA[l.referencia]).forEach(l => {
-      const d = dudas[l.referencia] = dudas[l.referencia] || { cliente:l.cliente, fecha:l.fecha, total:0 }; d.total += l.total; });
-    const refs = Object.keys(dudas);
-    if(refs.length){
-      extraDudas = refs.length;
-      bloque(refs.length, refs.length === 1 ? "pedido en duda" : "pedidos en duda",
-        refs.length === 1 ? "Pedido de Anchoris en duda: ¿es de Franco?" : "Pedidos de Anchoris en duda: ¿son de Franco?",
-        "Del 1 al 14/12 el mostrador de Anchoris cargó con la computadora y el usuario de Franco. Los pedidos de clientes que siempre compraban por mostrador ya se pasaron a Anchoris admin; estos son de clientes nuevos y siguen sumando para Franco hasta que se confirme. Si no son de él, cambiar el Comercial en Odoo o destildarlos en Liquidación. Franco no ve este aviso.",
-        ["Cliente", "Pedido", "Fecha", "Monto"],
-        refs.map(r => [escaparRs(dudas[r].cliente), escaparRs(r) + marcaDuda(r), fechaCorta(dudas[r].fecha), moneda(dudas[r].total)]));
-    }
   }
 
   // 3) Clientes a los que Franco les cargó ventas pero cuya oportunidad no está Ganada
@@ -2627,7 +2626,6 @@ function renderAlerta(){
     rb(R.perdidasSinRazon, "perdidas sin razón", "Perdidas sin razón",
       "Cargar la razón de pérdida: sirve para saber por qué no se cierra.", ["Tarjeta", "Etapa"], t => [tj(t), escaparRs(t.etapa)]);
   }
-  extra += extraDudas;
   if(extra){
     document.getElementById("contadorAlertas").style.display = "inline-block";
     document.getElementById("contadorAlertas").textContent = totalAlertas + extra;
