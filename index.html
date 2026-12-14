@@ -2492,7 +2492,7 @@ function dibujarEvolucionFranco(){
 // ================= ALERTAS =================
 function renderAlerta(){
   const cont = document.getElementById("alertaCont");
-  const totalAlertas = GANADO.length + PEDIDOS_FRANCO_SIN_OPORTUNIDAD.length + PEDIDOS_FRANCO_CON_OPORTUNIDAD_PENDIENTE.length + propuestasVencidas().length;
+  const totalAlertas = GANADO.length + new Set(PEDIDOS_FRANCO_SIN_OPORTUNIDAD.map(p => p.cliente)).size +new Set(PEDIDOS_FRANCO_CON_OPORTUNIDAD_PENDIENTE.map(p => p.cliente)).size + propuestasVencidas().length;
 
   document.getElementById("contadorAlertas").style.display = totalAlertas ? "inline-block" : "none";
   document.getElementById("contadorAlertas").textContent = totalAlertas;
@@ -2500,13 +2500,16 @@ function renderAlerta(){
   // Tres pendientes de CRM. Arriba, un resumen con la cantidad de cada uno; abajo, cada pendiente
   // con qué hacer y su tabla a todo el ancho. Solo se muestran los que tienen casos.
   const bloques = [], resumen = [];
+  // filas: lista de filas, o directamente el HTML del <tbody> (para tablas con detalle desplegable).
   const bloque = (n, corto, titulo, queHacer, columnas, filas) => {
     resumen.push(`<div class="al-chip"><b>${n}</b><span>${corto}</span></div>`);
+    const cuerpo = typeof filas === "string" ? filas
+      : filas.map(f => `<tr>${f.map((v,i) => `<td${i === f.length - 1 ? ' class="num"' : ""}>${i === 0 ? `<b>${v}</b>` : v}</td>`).join("")}</tr>`).join("");
     bloques.push(`<div class="al-bloque">
       <div class="al-cabecera"><span class="al-numero">${n}</span><h3>${titulo}</h3></div>
       <div class="al-accion"><b>Qué hacer</b>${queHacer}</div>
       <div class="fz-scroll"><table class="fz-tabla"><thead><tr>${columnas.map((c,i) => `<th${i === columnas.length - 1 ? ' class="num"' : ""}>${c}</th>`).join("")}</tr></thead>
-      <tbody>${filas.map(f => `<tr>${f.map((v,i) => `<td${i === f.length - 1 ? ' class="num"' : ""}>${i === 0 ? `<b>${v}</b>` : v}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <tbody>${cuerpo}</tbody></table></div>
     </div>`);
   };
 
@@ -2522,14 +2525,22 @@ function renderAlerta(){
   }
 
   // 2) Ventas de Franco a clientes sin oportunidad en el CRM (son de Franco; suman a la comisión al cobrarse).
+  // Agrupadas por cliente: una fila por cliente (último pedido y suma); al tocarla se ven sus pedidos.
   if(PEDIDOS_FRANCO_SIN_OPORTUNIDAD.length){
     const total = PEDIDOS_FRANCO_SIN_OPORTUNIDAD.reduce((s,p) => s + p.total, 0), uno = PEDIDOS_FRANCO_SIN_OPORTUNIDAD.length === 1;
-    bloque(PEDIDOS_FRANCO_SIN_OPORTUNIDAD.length, "ventas sin oportunidad",
-      uno ? "Venta de Franco sin oportunidad en el CRM" : "Ventas de Franco sin oportunidad en el CRM",
-      `Crear la oportunidad en el CRM: desde ese día, todo lo que compre el cliente suma a la comisión de Franco, lo cargue quien lo cargue. ${uno ? "Esta venta" : "Estas ventas"} (${moneda(total)}) ya ${uno ? "cuenta" : "cuentan"} como de Franco porque ${uno ? "la cargó" : "las cargó"} él, y ${uno ? "suma" : "suman"} a la comisión cuando el cliente ${uno ? "la" : "las"} pague.`,
-      ["Cliente", "Pedido", "Fecha", "Monto"],
-      PEDIDOS_FRANCO_SIN_OPORTUNIDAD.slice().sort((a,b) => new Date(b.fecha) - new Date(a.fecha))
-        .map(p => [escaparRs(p.cliente), escaparRs(p.referencia), fechaCorta(p.fecha), moneda(p.total)]));
+    const grupos = {};
+    PEDIDOS_FRANCO_SIN_OPORTUNIDAD.forEach(p => { (grupos[p.cliente] = grupos[p.cliente] || []).push(p); });
+    const lista = Object.entries(grupos).map(([c, ps]) => ({ cliente: c, pedidos: ps.sort((a,b) => new Date(b.fecha) - new Date(a.fecha)),
+      total: ps.reduce((s,p) => s + p.total, 0) })).sort((a,b) => b.total - a.total);
+    const tbody = lista.map((g, i) => `<tr class="al-grupo" data-grupo="sinop${i}" style="cursor:pointer;" title="Ver los pedidos">
+        <td><b><span class="al-flecha" style="display:inline-block;width:14px;color:var(--texto-sec);">▸</span>${escaparRs(g.cliente)}</b></td>
+        <td>${g.pedidos.length} ${g.pedidos.length === 1 ? "pedido" : "pedidos"}</td><td>${fechaCorta(g.pedidos[0].fecha)}</td><td class="num"><b>${moneda(g.total)}</b></td></tr>`
+      + g.pedidos.map(p => `<tr class="al-detalle" data-de="sinop${i}" style="display:none;background:var(--fondo-sec, #faf8f2);">
+        <td style="padding-left:34px;color:var(--texto-sec);">${escaparRs(p.referencia)}</td><td></td><td>${fechaCorta(p.fecha)}</td><td class="num">${moneda(p.total)}</td></tr>`).join("")).join("");
+    bloque(lista.length, lista.length === 1 ? "cliente con ventas sin oportunidad" : "clientes con ventas sin oportunidad",
+      lista.length === 1 ? "Cliente con ventas de Franco sin oportunidad en el CRM" : "Clientes con ventas de Franco sin oportunidad en el CRM",
+      `Crear la oportunidad en el CRM: desde ese día, todo lo que compre el cliente suma a la comisión de Franco, lo cargue quien lo cargue. ${uno ? "Esta venta" : "Estas ventas"} (${moneda(total)}) ya ${uno ? "cuenta" : "cuentan"} como de Franco porque ${uno ? "la cargó" : "las cargó"} él, y ${uno ? "suma" : "suman"} a la comisión cuando el cliente ${uno ? "la" : "las"} pague. Tocá un cliente para ver sus pedidos.`,
+      ["Cliente", "Pedidos", "Último pedido", "Monto"], tbody);
   }
 
   // 3) Clientes a los que Franco les cargó ventas pero cuya oportunidad no está Ganada
@@ -2596,6 +2607,13 @@ function renderAlerta(){
   cont.innerHTML = bloques.length
     ? `<div class="al-resumen">${resumen.join("")}</div>${bloques.join("")}`
     : `<div class="vacio">Todo en orden: no hay pendientes del CRM. 👍</div>`;
+  // Abrir o cerrar los pedidos de un cliente agrupado.
+  cont.querySelectorAll("tr.al-grupo").forEach(tr => tr.addEventListener("click", () => {
+    const filas = cont.querySelectorAll(`tr.al-detalle[data-de="${tr.dataset.grupo}"]`);
+    const abrir = filas.length && filas[0].style.display === "none";
+    filas.forEach(f => f.style.display = abrir ? "" : "none");
+    tr.querySelector(".al-flecha").textContent = abrir ? "▾" : "▸";
+  }));
 }
 
 // ================= BUSCADOR DE CLIENTE (autocompletar propio) =================
