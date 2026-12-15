@@ -181,6 +181,11 @@
   .rs-lista__monto{font-weight:800; font-size:13.5px; white-space:nowrap; text-align:right;}
   .rs-lista__monto small{display:block; font-size:10.5px; font-weight:600; color:var(--texto-sec);}
   .rs-chip{display:inline-block; font-size:10.5px; font-weight:700; padding:1px 8px; border-radius:20px; background:#e6f0dc; color:#2e6b1f; margin-left:6px;}
+  /* Un color por tipo de etiqueta: Franco verde, cheques azul, en proceso ámbar, duda rojo. */
+  .rs-chip.chip-franco{background:#e6f0dc; color:#2e6b1f;}
+  .rs-chip.chip-cheque{background:#e1ebf5; color:#1f4f7a;}
+  .rs-chip.chip-proceso{background:#f8efd9; color:#7a5410;}
+  .rs-chip.chip-duda{background:#f6e2dd; color:#8a2f1f;}
   .rs-vacio{font-size:13px; color:var(--texto-sec); padding:10px 0;}
   .rs-grafico{position:relative;}
   .rs-grafico canvas{max-height:none !important;}
@@ -219,7 +224,20 @@
   .fz-tabla td{padding:9px 10px; border-bottom:1px solid var(--linea);}
   .fz-tabla .num{text-align:right; white-space:nowrap;}
   .fz-tabla tr.fz-mejor td{background:#eef5e6;}
-  .fz-scroll{overflow-x:auto;}
+  /* Tablas largas: se desplazan dentro de su recuadro y la fila de títulos queda fija arriba.
+     Las cortas no cambian (no llegan al alto máximo). Al imprimir se ven completas. */
+  .fz-scroll, .cm-scroll{overflow:auto; max-height:72vh;}
+  .fz-scroll .fz-tabla thead th, .cm-scroll .fz-tabla thead th{position:sticky; top:0; background:#fff; z-index:2; box-shadow:inset 0 -2px 0 var(--linea);}
+  .tabla-vendedores{max-height:72vh; overflow:auto;}
+  .tabla-vendedores thead th{position:sticky; top:0; z-index:2;}
+  @media print{
+    .fz-scroll, .cm-scroll, .tabla-vendedores{max-height:none !important; overflow:visible !important;}
+    .fz-tabla thead th, .tabla-vendedores thead th{position:static !important;}
+  }
+  /* Liquidación agrupada por cliente */
+  .liq-abrir{background:none; border:0; padding:0; font:inherit; color:inherit; cursor:pointer; text-align:left;}
+  .liq-abrir .al-flecha{display:inline-block; width:14px; color:var(--texto-sec);}
+  .liq-detalle td{background:#faf8f2; font-size:12.5px;}
   /* Tabla larga: se desplaza adentro de su caja, con encabezado y primera columna fijos. */
   .fz-fija{overflow:auto; max-height:520px; border:1px solid var(--linea); border-radius:10px;}
   .fz-fija .fz-tabla th{position:sticky; top:0; background:#fff; z-index:2; box-shadow:0 2px 0 var(--linea); border-bottom:0;}
@@ -605,7 +623,8 @@ let chartClientes=null, chartModalidad=null, chartCategoria=null, chartTendencia
     chartPrecio=null, chartDiaCliente=null, chartCatClienteMonto=null, chartCatClientePedidos=null,
     chartEvolucionCliente=null, chartGestionClientesFacturacion=null, chartGestionClientesM3=null;
 
-function moneda(n){ if(n===null||n===undefined||isNaN(n)) return "—"; return "$"+Math.round(n).toLocaleString("es-AR"); }
+// "|| 0" porque un saldo de centavos negativos (ej. -0,12) redondea a -0 y se mostraba "$-0".
+function moneda(n){ if(n===null||n===undefined||isNaN(n)) return "—"; return "$"+(Math.round(n) || 0).toLocaleString("es-AR"); }
 function fechaHora(iso){
   if(!iso) return "—";
   const d = new Date(iso);
@@ -1108,9 +1127,9 @@ function renderCobrosFranco(mes){
   const tot = f => d.filas.reduce((s,x) => s + (f(x) || 0), 0);
   tabla.innerHTML = d.filas.length ? `<div class="fz-scroll"><table class="fz-tabla"><thead><tr>
       <th>Cliente</th><th class="num">Saldo al cierre de ${nombreMesRs(ant)}</th><th class="num">Vendido a cuenta</th><th class="num">Cobrado</th><th class="num">Saldo hoy</th></tr></thead><tbody>${
-    d.filas.map(f => `<tr><td>${escaparRs(f.empresa)}${f.franco && d.quien === "todos" ? ` <span class="rs-chip" title="Cliente de Franco">Franco</span>` : ""}${
-        f.cheques > 1 ? ` <span class="rs-chip" title="Cobrado con cheques en el mes">cheques ${monedaCorta(f.cheques)}</span>` : ""}${
-        f.enProceso > 1 ? ` <span class="rs-chip" title="Pagos en proceso en Odoo">en proceso ${monedaCorta(f.enProceso)}</span>` : ""}</td>
+    d.filas.map(f => `<tr><td>${escaparRs(f.empresa)}${f.franco && d.quien === "todos" ? ` <span class="rs-chip chip-franco" title="Cliente de Franco">Franco</span>` : ""}${
+        f.cheques > 1 ? ` <span class="rs-chip chip-cheque" title="Cobrado con cheques en el mes">cheques ${monedaCorta(f.cheques)}</span>` : ""}${
+        f.enProceso > 1 ? ` <span class="rs-chip chip-proceso" title="Pagos en proceso en Odoo">en proceso ${monedaCorta(f.enProceso)}</span>` : ""}</td>
       <td class="num">${f.cierre === null ? "—" : moneda(f.cierre)}</td><td class="num">${moneda(f.vendido)}</td><td class="num">${moneda(f.cobrado)}</td>
       <td class="num"><b>${f.saldoHoy === null ? "—" : moneda(f.saldoHoy)}</b></td></tr>`).join("")
   }</tbody><tfoot><tr class="cm-total"><td>Total (${d.filas.length} clientes)</td><td class="num">${hayCierre ? moneda(tot(x => x.cierre)) : "—"}</td>
@@ -1211,7 +1230,7 @@ function renderInsumos(){
 // ================= COSTOS DE LA EMPRESA =================
 // Solo con el permiso "costos". Equipos y amortización (USD, sin IVA) de la hoja Costos_equipos;
 // gastos de las facturas de proveedor y m³ que salen de Anchoris, de Odoo.
-function usd(n){ return "USD " + Math.round(n || 0).toLocaleString("es-AR"); }
+function usd(n){ return "USD " + (Math.round(n || 0) || 0).toLocaleString("es-AR"); }
 // Compras para revender (piedra bola, etc.) no son costo de producir: no entran al costo por m³.
 function cuentaDeCosto(c){ return /^5/.test(c) && !/merchandise|mercader/i.test(c); }
 
@@ -1968,9 +1987,9 @@ function prepararLiquidacion(){
 }
 
 function chipsItem(x){
-  return (x.enProceso ? ` <span class="rs-chip" title="Parte del cobro figura en proceso en Odoo">en proceso</span>` : "") +
-    (x.cheque ? ` <span class="rs-chip" title="Parte del cobro es con cheques de terceros">cheque</span>` : "") +
-    (x.duda ? ` <span class="rs-chip" style="background:#f8efd9;color:#6b4e12" title="${escaparRs(x.duda)}">duda</span>` : "");
+  return (x.enProceso ? ` <span class="rs-chip chip-proceso" title="Parte del cobro figura en proceso en Odoo">en proceso</span>` : "") +
+    (x.cheque ? ` <span class="rs-chip chip-cheque" title="Parte del cobro es con cheques de terceros">cheque</span>` : "") +
+    (x.duda ? ` <span class="rs-chip chip-duda" title="${escaparRs(x.duda)}">duda</span>` : "");
 }
 
 function diasDesde(fecha){ return Math.max(0, Math.floor((Date.now() - new Date(fecha)) / 86400000)); }
@@ -2080,17 +2099,18 @@ function renderLiquidacion(){
     ${anticiposEstadoHtml(m.mes)}
     ${anticiposDecisionHtml(m, todos)}
     <div class="panel panel--full"><h3>¿Qué se paga en ${nombreMesRs(m.mes, true)}?</h3>
-      <div class="panel__sub">Un renglón por pedido con lo cobrado en el mes. Destildá lo que no se paga: se guarda al instante y Franco deja de verlo. Si un pedido figura "en proceso" o con cheque, decidan si se paga ahora o cuando se acredite.</div>
-      <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Paga</th><th>Venta</th><th>Pedido</th><th>Cliente</th><th class="num">Vendido</th><th class="num">Cobrado en el mes</th></tr></thead>
-        <tbody>${items.map(x => { const i = todos.indexOf(x); return `<tr${x.incluido === false ? ' class="cm-no"' : ""}><td><input type="checkbox" ${x.incluido === false ? "" : "checked"} onchange="tildarItem('${m.mes}', ${i}, this)" aria-label="Pagar ${escaparRs(x.ref)}"></td>
-          <td>${fechaCorta(x.fecha)}</td><td>${escaparRs(x.ref)}${marcaDuda(x.ref)}</td><td>${escaparRs(x.cliente)}${chipsItem(x)}</td><td class="num">${moneda(x.vendido)}</td><td class="num">${moneda(x.monto)}</td></tr>`; }).join("")}</tbody>
-        <tfoot><tr class="cm-total"><td colspan="5">Base a liquidar${todos.some(x => x.ajuste && x.incluido) ? " (con ajustes)" : ""}</td><td class="num">${moneda(m.base)}</td></tr></tfoot></table></div>
+      <div class="panel__sub">Un renglón por cliente con lo cobrado en el mes, de mayor a menor. El tilde del cliente paga o saca todos sus pedidos; tocá el nombre para ver los pedidos y tildarlos uno por uno. Se guarda al instante y Franco deja de ver lo destildado. Si un pedido figura "en proceso" o con cheque, decidan si se paga ahora o cuando se acredite.</div>
+      <div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Paga</th><th>Cliente</th><th class="num">Pedidos</th><th class="num">Vendido</th><th class="num">Cobrado en el mes</th></tr></thead>
+        <tbody>${filasLiquidacionPorCliente(m, items, todos)}</tbody>
+        <tfoot><tr class="cm-total"><td colspan="4">Base a liquidar${todos.some(x => x.ajuste && x.incluido) ? " (con ajustes)" : ""}</td><td class="num">${moneda(m.base)}</td></tr></tfoot></table></div>
       ${items.filter(x => PEDIDOS_EN_DUDA[x.ref]).map(x => `<div class="rs-nota" style="margin-top:8px"><b style="color:#9b3d2e;">*</b> <b>${escaparRs(x.ref)}</b>: ${escaparRs(PEDIDOS_EN_DUDA[x.ref])} Si no es de Franco, destildalo.</div>`).join("")}
       ${ajustesHtml(m, todos)}
       <div style="margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <button type="button" class="btn-descarga" id="btnLiquidar" onclick="liquidarMesPanel('${m.mes}')">Liquidar ${nombreMesRs(m.mes, true)}: ${moneda(m.total)}</button>
         <span class="rs-nota" style="margin:0">${m.estado === "en curso" ? "El mes todavía no terminó: lo que se cobre después de liquidar va al mes siguiente." : "Al liquidar, el mes queda congelado con estos tildes."}</span>
       </div></div>`;
+  // Cliente con algunos pedidos destildados: el tilde queda "a medias".
+  cont.querySelectorAll('input[data-parcial="1"]').forEach(cb => { cb.indeterminate = true; });
 }
 
 // Conciliación de un mes liquidado: lo que se pagó de más, lo que faltó y lo que se pagó antes de cobrarse.
@@ -2176,6 +2196,63 @@ async function ajustarItem(clave, i, estado){
     if(r.error) throw new Error(r.error === "sesion" ? "Tu sesión venció. Ingresá de nuevo." : r.error);
   }catch(err){ alert("No se pudo guardar: " + err.message); return; }
   if(estado === "NO") m.items.splice(i, 1); else x.incluido = estado === "SI";
+  recalcularMes(m);
+  renderLiquidacion();
+  renderComision();
+}
+
+// Liquidación agrupada por cliente (empresa, sin la obra: "OHA, O° X" y "OHA, O° Y" van juntos).
+// La fila del cliente tiene un tilde para todos sus pedidos; al tocar el nombre se abren los pedidos,
+// que se tildan uno por uno como antes. Los grupos abiertos se recuerdan al volver a dibujar.
+const LIQ_ABIERTOS = new Set();
+const empresaLiq = c => String(c || "Sin cliente").split(",")[0].trim().toUpperCase();
+function filasLiquidacionPorCliente(m, items, todos){
+  const grupos = {};
+  items.forEach(x => { const k = empresaLiq(x.cliente); (grupos[k] = grupos[k] || { k, items: [], monto: 0, vendido: 0 }).items.push(x); });
+  return Object.values(grupos).map(g => {
+    g.monto = g.items.reduce((s,x) => s + (x.incluido === false ? 0 : x.monto), 0);
+    g.montoTodo = g.items.reduce((s,x) => s + x.monto, 0);
+    g.vendido = g.items.reduce((s,x) => s + x.vendido, 0);
+    g.fuera = g.items.filter(x => x.incluido === false).length;
+    return g;
+  }).sort((a,b) => b.montoTodo - a.montoTodo).map((g, n) => {
+    const abierto = LIQ_ABIERTOS.has(g.k), todosFuera = g.fuera === g.items.length, parcial = g.fuera > 0 && !todosFuera;
+    const duda = g.items.some(x => PEDIDOS_EN_DUDA[x.ref]);
+    const fila = `<tr class="liq-grupo${todosFuera ? " cm-no" : ""}">
+      <td><input type="checkbox" ${todosFuera ? "" : "checked"} data-parcial="${parcial ? 1 : 0}" onchange="tildarCliente('${m.mes}', ${JSON.stringify(g.items.map(x => todos.indexOf(x)))}, this)" aria-label="Pagar todo ${escaparRs(g.k)}"></td>
+      <td><button type="button" class="liq-abrir" onclick="abrirClienteLiq(${JSON.stringify(g.k).replace(/"/g, "&quot;")})" aria-expanded="${abierto}"><span class="al-flecha">${abierto ? "▾" : "▸"}</span><b>${escaparRs(g.k)}</b>${duda ? ' <b style="color:#9b3d2e;" title="Tiene un pedido en duda">*</b>' : ""}</button>${
+        parcial ? ` <span class="rs-chip" title="Algunos pedidos destildados">${g.fuera} de ${g.items.length} sin pagar</span>` : ""}</td>
+      <td class="num">${g.items.length}</td><td class="num">${moneda(g.vendido)}</td><td class="num"><b>${moneda(g.monto)}</b></td></tr>`;
+    const detalle = abierto ? g.items.slice().sort((a,b) => new Date(a.fecha) - new Date(b.fecha)).map(x => { const i = todos.indexOf(x);
+      return `<tr class="liq-detalle${x.incluido === false ? " cm-no" : ""}"><td style="padding-left:24px"><input type="checkbox" ${x.incluido === false ? "" : "checked"} onchange="tildarItem('${m.mes}', ${i}, this)" aria-label="Pagar ${escaparRs(x.ref)}"></td>
+        <td style="padding-left:34px">${fechaCorta(x.fecha)} · ${escaparRs(x.ref)}${marcaDuda(x.ref)} <span style="color:var(--texto-sec)">${escaparRs(x.cliente)}</span>${chipsItem(x)}</td>
+        <td></td><td class="num">${moneda(x.vendido)}</td><td class="num">${moneda(x.monto)}</td></tr>`; }).join("") : "";
+    return fila + detalle;
+  }).join("");
+}
+function abrirClienteLiq(k){
+  if(LIQ_ABIERTOS.has(k)) LIQ_ABIERTOS.delete(k); else LIQ_ABIERTOS.add(k);
+  renderLiquidacion();
+}
+// Tilde del cliente: guarda uno por uno los pedidos que cambian (el script guarda de a un pedido).
+async function tildarCliente(clave, indices, cb){
+  const m = mesesComision().find(x => x.mes === clave);
+  if(!m) return;
+  const incluir = cb.checked;
+  const cambian = indices.map(i => m.items[i]).filter(x => x && (x.incluido !== false) !== incluir);
+  if(cambian.length > 5 && !confirm(`${incluir ? "Pagar" : "Sacar"} ${cambian.length} pedidos de este cliente?`)){ cb.checked = !incluir; return; }
+  cb.disabled = true;
+  let hechos = 0, error = null;
+  for(const x of cambian){
+    const antes = x.incluido !== false;
+    x.incluido = incluir;
+    try{
+      const r = await llamarScript("tildar", { token: leerSesion(), mes: clave, sistema: x.sistema, ref: x.ref, incluir });
+      if(r.error) throw new Error(r.error === "sesion" ? "Tu sesión venció. Ingresá de nuevo." : r.error);
+      hechos++;
+    }catch(err){ x.incluido = antes; error = err; break; }
+  }
+  if(error) alert(`No se pudo guardar${hechos ? ` (se guardaron ${hechos} de ${cambian.length})` : ""}: ${error.message}`);
   recalcularMes(m);
   renderLiquidacion();
   renderComision();
