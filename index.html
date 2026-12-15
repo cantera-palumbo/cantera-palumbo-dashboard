@@ -2011,6 +2011,62 @@ function renderTopClientesGestion(lineas){
   chartGestionClientesM3 = crearGrafico("chartGestionClientesM3", chartGestionClientesM3, topM3, v=>v.toLocaleString("es-AR",{maximumFractionDigits:1})+" m³", "#8ba05e", "Volumen (m³)");
 }
 
+// Empresas nuevas de Franco (15/12): agrupa por empresa (las obras de un mismo cliente van juntas),
+// con primera compra, frecuencia, unidad de negocio, total acumulado y promedio mensual.
+// La lista sale de las líneas filtradas (mes / modalidad); los números de cada empresa son de toda
+// su historia con Franco, así el promedio y la frecuencia no cambian según el mes elegido.
+function empresasNuevasFranco(lineasFiltradas){
+  const empresaDe = c => String(c || "").split(",")[0].trim().toUpperCase();
+  const valida = l => !esAnonimoRs(l.cliente) && Math.abs(l.total) >= 0.5; // un pedido en $0 no es una compra
+  const primeraEmp = {};
+  LINEAS.forEach(l => { if(!valida(l)) return; const e = empresaDe(l.cliente), d = diaLocalRs(l.fecha); if(!primeraEmp[e] || d < primeraEmp[e]) primeraEmp[e] = d; });
+  const esNueva = e => primeraEmp[e] && primeraEmp[e] >= INICIO_FRANCO;
+  const hoy = new Date(), mesHoy = claveMesRs(hoy.getFullYear(), hoy.getMonth() + 1);
+  const mesesEntre = (a, b) => { const [y1,m1] = a.split("-").map(Number), [y2,m2] = b.split("-").map(Number); return (y2 - y1) * 12 + (m2 - m1) + 1; };
+  const emp = {};
+  LINEAS.filter(l => l.deFranco && valida(l) && esNueva(empresaDe(l.cliente))).forEach(l => {
+    const e = empresaDe(l.cliente), c = String(l.cliente).trim();
+    const x = emp[e] = emp[e] || { nombre:e, primera:primeraEmp[e], fact:0, factPeriodo:0, reparto:{}, meses:new Set(), obras:{} };
+    x.fact += l.total; x.meses.add(claveMesRs(l.anio, l.mes));
+    const u = unidadNegocio(l.modalidad); x.reparto[u] = (x.reparto[u] || 0) + l.total;
+    const o = x.obras[c] = x.obras[c] || { nombre:c, fact:0, primera:diaLocalRs(l.fecha) };
+    o.fact += l.total; if(diaLocalRs(l.fecha) < o.primera) o.primera = diaLocalRs(l.fecha);
+  });
+  // Solo las empresas con compras en el período elegido; ahí se suma lo del período (para el KPI).
+  const enPeriodo = new Set();
+  lineasFiltradas.forEach(l => { const e = empresaDe(l.cliente); if(emp[e] && valida(l)){ enPeriodo.add(e); emp[e].factPeriodo += l.total; } });
+  const lista = [...enPeriodo].map(e => {
+    const x = emp[e], posibles = mesesEntre(x.primera.slice(0,7), mesHoy), activos = x.meses.size;
+    x.unidades = ["Depósito","Cantera","Obra"].filter(u => x.fact && (x.reparto[u] || 0) / x.fact >= 0.05);
+    x.posibles = posibles; x.activos = activos; x.prom = x.fact / posibles;
+    x.frecuencia = posibles === 1 ? { t:"Arrancó este mes", c:"chip-proceso" }
+      : activos === posibles ? { t:"Todos los meses", c:"chip-franco" }
+      : activos === 1 ? { t:"Compró una vez", c:"chip-duda" }
+      : activos / posibles >= 0.5 ? { t:"Recurrente", c:"chip-cheque" }
+      : { t:"Ocasional", c:"chip-proceso" };
+    x.obrasLista = Object.values(x.obras).sort((a,b) => b.fact - a.fact);
+    return x;
+  }).sort((a,b) => b.fact - a.fact);
+  return { lista, fact: lista.reduce((s,x) => s + x.factPeriodo, 0) };
+}
+
+function tablaNuevosFranco(nuevosF){
+  const titulo = `<h3>★ Clientes nuevos que trajo Franco</h3>
+    <div class="panel__sub">Empresas que compraron por primera vez en la cantera desde que arrancó Franco (31/08). Las obras de una misma empresa van juntas: tocá el nombre para verlas. Total y promedio son de toda su historia; el promedio divide el total por los meses desde su primera compra, compre o no.</div>`;
+  if(!nuevosF.lista.length) return titulo + `<div class="rs-vacio">Ninguno en este período.</div>`;
+  const filas = nuevosF.lista.map((x, i) => {
+    const varias = x.obrasLista.length > 1;
+    const nombre = varias ? `<button type="button" class="liq-abrir" onclick="document.querySelectorAll('tr[data-nv=&quot;${i}&quot;]').forEach(r=>r.hidden=!r.hidden)">${escaparRs(x.nombre)} <small>(${x.obrasLista.length} obras) ▾</small></button>` : escaparRs(x.obrasLista[0].nombre);
+    const detalle = varias ? x.obrasLista.map(o => `<tr class="liq-detalle" data-nv="${i}" hidden><td style="padding-left:28px">${escaparRs(o.nombre)}</td><td>${fechaDiaRs(o.primera)}</td><td></td><td></td><td class="num">${moneda(o.fact)}</td><td></td></tr>`).join("") : "";
+    return `<tr class="liq-grupo"><td>${nombre}</td><td>${fechaDiaRs(x.primera)}</td>
+      <td><span class="rs-chip ${x.frecuencia.c}">${x.frecuencia.t}</span> <small style="color:var(--texto-sec)">${x.activos} de ${x.posibles} ${x.posibles === 1 ? "mes" : "meses"}</small></td>
+      <td>${x.unidades.join(" + ")}</td><td class="num"><b>${moneda(x.fact)}</b></td><td class="num">${moneda(x.prom)}</td></tr>${detalle}`;
+  }).join("");
+  const tot = nuevosF.lista.reduce((s,x) => s + x.fact, 0), promTot = nuevosF.lista.reduce((s,x) => s + x.prom, 0);
+  return titulo + `<div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Empresa</th><th>Primera compra</th><th>Frecuencia</th><th>Unidad de negocio</th><th class="num">Total acumulado</th><th class="num">Prom. mensual</th></tr></thead>
+    <tbody>${filas}</tbody><tfoot><tr><td colspan="4"><b>${nuevosF.lista.length} ${nuevosF.lista.length === 1 ? "empresa" : "empresas"}</b></td><td class="num"><b>${moneda(tot)}</b></td><td class="num"><b>${moneda(promTot)}</b></td></tr></tfoot></table></div>`;
+}
+
 // Clientes de Franco cuya PRIMERA compra (en todos los datos, con cualquier vendedor) es desde que
 // él arrancó. Devuelve la lista con lo que facturaron en las líneas recibidas (ya filtradas).
 function clientesNuevosFranco(lineasFranco){
@@ -2486,7 +2542,9 @@ function renderComision(){
     document.getElementById("francoClientesCont").innerHTML = `<div class="vacio">Todavía no hay datos de cobros.</div>`;
   } else {
     // Un renglón por mes, del más nuevo al más viejo: fijo + variable = total.
-    const tarjetas = meses.slice().reverse().map(m => {
+    // Esta es la vista de Franco: solo los meses ya liquidados, también para la gerencia, así ven lo
+    // mismo que él. Lo que está en curso o sin liquidar se ve solo en la pestaña Liquidación (15/12).
+    const tarjetas = meses.filter(m => m.estado === "liquidado").reverse().map(m => {
       const enCurso = m.estado === "en curso", liquidado = m.estado === "liquidado";
       const proximo = TRAMOS_COMISION.find(t => m.base <= t.hasta && t.siguiente);
       const falta = proximo ? `Le faltan <b>${moneda(proximo.hasta - m.base)}</b> cobrados para superar ${monedaCorta(proximo.hasta)} y pasar al ${pctTexto(proximo.siguiente)} sobre todo el mes.` : "";
@@ -2515,7 +2573,8 @@ function renderComision(){
     }).join("");
     // Lo vendido que todavía no se cobró: le va a sumar en el mes en que el cliente pague.
     const pend = COMISION_FRANCO.pendientes || [];
-    const avisoMes = PERMISOS_ACTUALES.includes("comisiones") ? "" : `<div class="rs-nota" style="margin-top:0">El mes en curso se informa cuando la gerencia lo liquida. Lo que tus clientes paguen de lo que falta cobrar (ver "Clientes: cobros y anticipos") te suma en el mes en que lo pagan.</div>`;
+    // Igual para todos: la vista de Franco no cambia según quién mira.
+    const avisoMes = `<div class="rs-nota" style="margin-top:0">El mes en curso se informa cuando la gerencia lo liquida. Lo que tus clientes paguen de lo que falta cobrar (ver "Clientes: cobros y anticipos") te suma en el mes en que lo pagan.</div>`;
     renderClientesFranco(pend, COMISION_FRANCO.anticipos || []);
     cont.innerHTML = avisoMes + tarjetas + `<div class="rs-nota" style="margin-top:0">La comisión se paga sobre lo vendido y cobrado: suma lo que pagan los clientes con Oportunidad de Franco Ganada en el CRM, lo cargue quien lo cargue, desde el momento en que se creó la oportunidad (las compras anteriores no suman); las cuentas que le pasaron, desde la fecha acordada; y los pedidos que cargó él. Cada pago del cliente cancela primero lo más viejo que debe; lo pagado en el mostrador cuenta el mismo día. Tramos: hasta $18M 2,5% · hasta $30M 3% · más de $30M 3,5%, sobre todo lo cobrado en el mes.${COMISION_FRANCO.ultimoPago ? ` Último pago registrado en Odoo: ${fechaCorta(COMISION_FRANCO.ultimoPago)}.` : ""}</div>`;
   }
@@ -2534,7 +2593,7 @@ function renderComision(){
   const pct = totalEmpresaMismoPeriodo ? (total/totalEmpresaMismoPeriodo*100).toFixed(1) : "—";
   const pedidos = new Set(deFranco.map(l=>l.sistema+"|"+l.referencia)).size;
   const clientes = new Set(deFranco.map(l=>l.cliente)).size;
-  const nuevosF = clientesNuevosFranco(deFranco);
+  const nuevosF = empresasNuevasFranco(deFranco);
   document.getElementById("francoKpis").innerHTML = `
     <div class="kpi"><div class="kpi__label">% sobre facturación de empresa</div><div class="kpi__valor">${pct}${pct!=="—"?"%":""}</div>
       <div class="kpi__sub">para el período y modalidad seleccionados</div></div>
@@ -2542,14 +2601,9 @@ function renderComision(){
     <div class="kpi"><div class="kpi__label">Clientes atribuidos</div><div class="kpi__valor">${clientes}</div></div>
     <div class="kpi"><div class="kpi__label">Facturación atribuida</div><div class="kpi__valor">${moneda(total)}</div></div>
     <div class="kpi"><div class="kpi__label">Clientes nuevos que trajo</div><div class="kpi__valor">${nuevosF.lista.length}</div>
-      <div class="kpi__sub">${moneda(nuevosF.fact)} · ${total ? Math.round(nuevosF.fact / total * 100) : 0}% de su facturación</div></div>
+      <div class="kpi__sub">${total ? Math.round(nuevosF.fact / total * 100) : 0}% de su facturación del período</div></div>
   `;
-  const itemsNuevos = nuevosF.lista.map(x => `<li><div><div class="rs-lista__nombre">${escaparRs(x.nombre)}</div>
-      <div class="rs-lista__detalle">${x.unidades.join(" + ")} · primera compra el ${fechaDiaRs(x.primera)}</div></div>
-      <div class="rs-lista__monto">${moneda(x.fact)}</div></li>`).join("");
-  document.getElementById("francoNuevosCont").innerHTML = `<h3>★ Clientes nuevos que trajo Franco</h3>
-    <div class="panel__sub">Clientes que compraron por primera vez desde que arrancó Franco (31/08)</div>
-    ${itemsNuevos ? `<ul class="rs-lista">${itemsNuevos}</ul>` : `<div class="rs-vacio">Ninguno en este período.</div>`}`;
+  document.getElementById("francoNuevosCont").innerHTML = tablaNuevosFranco(nuevosF);
 
   renderTopClientesGestion(deFranco);
   renderEmbudo();
@@ -2669,7 +2723,8 @@ function dibujarEvolucionFranco(){
   // Para Franco, un mes sin liquidar llega sin base: se muestra "En revisión" en lugar de la barra.
   const enRevision = new Set();
   const cobrado = meses.map((m, i) => { const x = (COMISION_FRANCO && COMISION_FRANCO.meses || []).find(y => y.mes === m);
-    if(x && x.base === null){ enRevision.add(i); return 0; } return x ? x.base : null; });
+    // Solo meses liquidados (vista de Franco, igual para la gerencia): lo demás, "En revisión".
+    if(x && x.base === null){ enRevision.add(i); return 0; } return x && x.estado === "liquidado" ? x.base : null; });
   // Clientes nuevos: empresas de Franco cuya primera compra en la cantera (con cualquier vendedor) fue ese mes.
   const primera = {};
   LINEAS.forEach(l => { if(!valida(l)) return; const e = empresaDe(l.cliente), k = claveL(l); if(!primera[e] || k < primera[e]) primera[e] = k; });
