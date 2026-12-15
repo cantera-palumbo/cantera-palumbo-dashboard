@@ -145,6 +145,9 @@
   .fz-tabla.cos-tabla tr.cos-total td{background:var(--crema); font-weight:900; border-top:2px solid var(--verde);}
   .cos-link{float:right; font-size:12px; font-weight:700; color:#fff; background:var(--verde); padding:4px 12px; border-radius:20px; text-decoration:none;}
   .cos-link:hover{background:var(--verde-oscuro);}
+  .cos-barra-planilla{display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; background:#fff; border:1px solid var(--linea); border-left:5px solid var(--verde); border-radius:12px; padding:14px 18px; margin:-8px 0 24px; font-size:13px; box-shadow:var(--sombra-chica);}
+  .cos-barra-planilla > div{flex:1; min-width:240px;}
+  .cos-link.cos-link--grande{float:none; font-size:13.5px; padding:9px 18px; white-space:nowrap;}
   .cos-alto{color:#a3581c; background:#f6e6d2; padding:1px 6px; border-radius:4px;}
   .cos-punto{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; vertical-align:middle;}
   .cos-dona{position:relative; height:300px;}
@@ -1381,21 +1384,26 @@ function renderCostos(){
       <td class="num">${usd(e.c1)}</td><td class="num">${usd(e.c2)}</td>
       <td class="num">${porUso ? "USD " + porUso.toLocaleString("es-AR", {maximumFractionDigits: e.unidad === "Km" ? 3 : 2}) + unidad : "—"}</td></tr>`;
   }).join("");
-  const panelEquipos = `<div class="panel panel--full"><h3>Equipos${C.urlPlanilla ? ` <a href="${C.urlPlanilla}" target="_blank" rel="noopener" class="cos-link">Corregir valores en la planilla ↗</a>` : ""}</h3>
+  const panelEquipos = `<div class="panel panel--full"><h3>Equipos <a href="${C.urlPlanilla || "https://docs.google.com/spreadsheets/d/1BP4d0flGlrx1LUM107vwAwpZbhUbvTxWE4he2DlthX4/edit"}" target="_blank" rel="noopener" class="cos-link">Corregir valores en la planilla ↗</a></h3>
     <div class="panel__sub">Valor actual: el que anotan a mano; si no hay, la referencia de internet (Autocosmos: 3 publicaciones o más, o 2 con precios parecidos; se actualiza los lunes); si no, el de la planilla de Gerardo. Las máquinas de cantera no tienen referencia en internet: se corrigen a mano.</div>
     <div class="fz-scroll"><table class="fz-tabla cos-tabla"><thead><tr><th>Equipo</th><th class="num">Valor actual</th><th class="num">Referencia internet</th><th class="num">Criterio 1 /año</th><th class="num">Criterio 2 /año</th><th class="num">Por hora / km</th></tr></thead><tbody>${filasEq}</tbody></table></div></div>`;
 
   // Gastos del mes por cuenta, contra el promedio de los 3 meses anteriores
   const mesesAnt = [...new Set(C.gastos.map(g => g.mes))].filter(m => m < mes).sort().slice(-3);
   const porCuenta = {};
-  gMes.forEach(g => { const x = porCuenta[g.cuenta] = porCuenta[g.cuenta] || { mes:0, lineas:0, ant:0 }; x.mes += g.importe; x.lineas += g.lineas; });
+  // Ventana móvil: siempre los 3 meses anteriores al elegido (dic → sep, oct, nov; ene → oct, nov, dic).
+  const abrevMes = m => nombreMesRs(m).slice(0, 3);
+  const titPromedio = !mesesAnt.length ? "Promedio anterior" : mesesAnt.length === 1 ? `Promedio ${abrevMes(mesesAnt[0])}` : `Promedio ${abrevMes(mesesAnt[0])}–${abrevMes(mesesAnt[mesesAnt.length - 1])}`;
+  // Cantidad de facturas (y notas de crédito) imputadas a la cuenta; si la hoja es vieja, renglones.
+  const hayComprobantes = gMes.some(g => g.comprobantes >= 0);
+  gMes.forEach(g => { const x = porCuenta[g.cuenta] = porCuenta[g.cuenta] || { mes:0, lineas:0, ant:0 }; x.mes += g.importe; x.lineas += hayComprobantes ? Math.max(0, g.comprobantes) : g.lineas; });
   C.gastos.filter(g => mesesAnt.includes(g.mes)).forEach(g => { const x = porCuenta[g.cuenta] = porCuenta[g.cuenta] || { mes:0, lineas:0, ant:0 }; x.ant += g.importe / mesesAnt.length; });
   const filasG = Object.entries(porCuenta).filter(([,x]) => Math.abs(x.mes) > 0.5 || Math.abs(x.ant) > 0.5).sort((a,b) => b[1].mes - a[1].mes).map(([c,x]) => `<tr${cuentaDeCosto(c) ? "" : ` style="color:var(--texto-sec)"`}>
     <td>${escaparRs(c)}${cuentaDeCosto(c) ? "" : " <small>(no entra al costo)</small>"}</td><td class="num">${x.lineas || ""}</td><td class="num"><b${cuentaDeCosto(c) && x.ant > 0.5 && x.mes > x.ant * 1.2 ? ` class="cos-alto" title="Más de 20% arriba del promedio"` : ""}>${moneda(x.mes)}</b></td><td class="num">${mesesAnt.length ? moneda(x.ant) : "—"}</td></tr>`).join("");
   const panelGastos = `<div class="panel panel--full"><h3>Gastos del mes por cuenta</h3>
     <div class="panel__sub">Facturas de proveedor publicadas en Odoo, sin IVA, según la cuenta contable de cada renglón. Comparado con el promedio de ${mesesAnt.length ? mesesAnt.map(m => nombreMesRs(m)).join(", ") : "meses anteriores (sin datos)"}.</div>
     ${filasG ? `<div class="cos-barras"><canvas id="chartCosGastos"></canvas></div>
-      <div class="fz-scroll"><table class="fz-tabla cos-tabla"><thead><tr><th>Cuenta</th><th class="num">Renglones</th><th class="num">Este mes</th><th class="num">Promedio anterior</th></tr></thead><tbody>${filasG}</tbody></table></div>` : `<div class="rs-vacio">No hay facturas de proveedor en este mes.</div>`}</div>`;
+      <div class="fz-scroll"><table class="fz-tabla cos-tabla"><thead><tr><th>Cuenta</th><th class="num"${hayComprobantes ? ' title="Facturas y notas de crédito de proveedor imputadas a la cuenta en el mes"' : ""}>${hayComprobantes ? "Facturas imputadas" : "Renglones"}</th><th class="num">${nombreMesRs(mes)}</th><th class="num">${titPromedio}</th></tr></thead><tbody>${filasG}</tbody></table></div>` : `<div class="rs-vacio">No hay facturas de proveedor en este mes.</div>`}</div>`;
   const gastosChart = Object.entries(porCuenta).filter(([c,x]) => cuentaDeCosto(c) && (x.mes > 0.5 || x.ant > 0.5)).sort((a,b) => b[1].mes - a[1].mes).slice(0, 10);
 
   // Etiquetas analíticas (cuando Berni empiece a cargarlas)
@@ -1425,7 +1433,13 @@ function renderCostos(){
   const panelRevisar = C.revisar.length ? `<div class="panel panel--full"><h3>Para revisar</h3><div class="panel__sub">De la hoja Costos_para_revisar. Cuando algo se resuelve, poner "Sí" en la columna Resuelto y desaparece de acá.</div>
     <ul class="cos-revisar">${C.revisar.map(r => `<li><b>${escaparRs(r.tema)}:</b> ${escaparRs(r.detalle)}</li>`).join("")}</ul></div>` : "";
 
-  cont.innerHTML = kpis +
+  // Link a la planilla siempre a la vista, arriba de todo. Si el script todavía no manda la URL
+  // (Costos.gs viejo o implementación sin actualizar), se usa la dirección fija de la Base.
+  const urlPlanilla = C.urlPlanilla || "https://docs.google.com/spreadsheets/d/1BP4d0flGlrx1LUM107vwAwpZbhUbvTxWE4he2DlthX4/edit";
+  const barraPlanilla = `<div class="cos-barra-planilla">
+    <div><b>¿Hay que corregir un valor?</b> Los valores de los equipos, el dólar y los criterios se cambian en la planilla, en las pestañas <b style="color:#188038">verdes</b>. Las <b style="color:#5f6368">grises</b> las llena el sistema solo: no hay que tocarlas.</div>
+    <a href="${urlPlanilla}" target="_blank" rel="noopener" class="cos-link cos-link--grande">Abrir la planilla para modificar ↗</a></div>`;
+  cont.innerHTML = kpis + barraPlanilla +
     `<div class="seccion-titulo">Equipos y amortización</div>` + panelEtapas + panelEquipos +
     `<div class="seccion-titulo">Gastos y volumen del mes</div>` + panelGastos + panelVol + panelAna + panelRevisar +
     `<details class="cos-detalle cos-ayuda"><summary>Cómo corregir valores y de dónde sale cada dato</summary>${aviso}</details>`;
@@ -1438,11 +1452,11 @@ function renderCostos(){
     data:{ labels: gastosChart.map(([c]) => c.replace(/^\d+\s*/, "").slice(0, 38)), datasets:[
       { label: nombreMesRs(mes), data: gastosChart.map(([,x]) => Math.round(x.mes)),
         backgroundColor: gastosChart.map(([,x]) => x.ant && x.mes > x.ant * 1.2 ? "#c08a3e" : "#5f6f3d"), borderRadius:4 },
-      { label:"Promedio anterior", data: gastosChart.map(([,x]) => Math.round(x.ant)), backgroundColor:"#d3d0c4", borderRadius:4 } ] },
+      { label: titPromedio, data: gastosChart.map(([,x]) => Math.round(x.ant)), backgroundColor:"#d3d0c4", borderRadius:4 } ] },
     options:{ indexAxis:"y", maintainAspectRatio:false, plugins:{ legend:{ position:"bottom", labels:{ boxWidth:12,
         generateLabels: ch => [{ text: nombreMesRs(mes), fillStyle:"#5f6f3d", strokeStyle:"transparent", datasetIndex:0 },
           { text:"Más de 20% arriba del promedio", fillStyle:"#c08a3e", strokeStyle:"transparent", datasetIndex:0 },
-          { text:"Promedio anterior", fillStyle:"#d3d0c4", strokeStyle:"transparent", datasetIndex:1 }] } },
+          { text: titPromedio, fillStyle:"#d3d0c4", strokeStyle:"transparent", datasetIndex:1 }] } },
       tooltip:{ callbacks:{ label:c => `${c.dataset.label}: ${moneda(c.raw)}` } } },
       scales:{ x:{ ticks:{ callback:v => monedaCorta(v) }, grid:{ color:"#eeece6" } }, y:{ grid:{ display:false }, ticks:{ font:{ size:11 } } } } } }));
 }
