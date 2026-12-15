@@ -1122,9 +1122,30 @@ function renderCobrosFranco(mes){
     <div class="kpi"><div class="kpi__label">En cheques</div><div class="kpi__valor">${monedaCorta(d.cheques)}</div><div class="kpi__sub">${porcentajeTexto(d.cheques, d.pagosTotal)} de los pagos · ${plural(d.listaCheques.length, "cheque", "cheques")}</div></div>
     <div class="kpi"><div class="kpi__label">En proceso</div><div class="kpi__valor">${monedaCorta(d.enProceso)}</div><div class="kpi__sub">Pagos que Odoo todavía no da por acreditados</div></div>
     <div class="kpi"><div class="kpi__label">A cobrar hoy</div><div class="kpi__valor">${monedaCorta(d.totSaldoHoy)}</div><div class="kpi__sub">${hayCierre ? `Al cierre de ${nombreMesRs(ant)}: ${monedaCorta(d.totCierre)}` : "Saldo de los clientes que deben"}</div></div>`;
-  sub.textContent = `${d.quien === "franco" ? "Clientes de Franco" : "Todos los clientes"}, ordenados por lo que deben hoy. Cobrado y vendido a cuenta, de ${nombreMesRs(mes, true)}.` +
+  sub.textContent = `${d.quien === "franco" ? "Clientes de Franco" : "Todos los clientes"}, ordenados por lo que deben${d.hayMov && d.mesTerminado ? ` al cierre de ${nombreMesRs(mes)}` : " hoy"}. Movimientos de ${nombreMesRs(mes, true)}.` +
     (cf.ultimoPago ? ` Último pago registrado en Odoo: ${fechaCorta(cf.ultimoPago)}.` : "");
   const tot = f => d.filas.reduce((s,x) => s + (f(x) || 0), 0);
+  const chipsCobranza = f => `${f.franco && d.quien === "todos" ? ` <span class="rs-chip chip-franco" title="Cliente de Franco">Franco</span>` : ""}${
+        f.cheques > 1 ? ` <span class="rs-chip chip-cheque" title="Cobrado con cheques en el mes">cheques ${monedaCorta(f.cheques)}</span>` : ""}${
+        f.enProceso > 1 ? ` <span class="rs-chip chip-proceso" title="Pagos en proceso en Odoo">en proceso ${monedaCorta(f.enProceso)}</span>` : ""}`;
+  if(d.hayMov){
+    // Columnas que suman: cierre anterior + cargado − pagos y créditos = saldo final.
+    const colFinal = d.mesTerminado ? `Saldo al cierre de ${nombreMesRs(mes)}` : "Saldo hoy";
+    const sinFacturar = f => f.vendido - f.cargos > 1 ? ` <span class="rs-chip" style="background:#eeece6;color:#5d5a52" title="Vendido a cuenta en el mes que todavía no se cargó a la cuenta del cliente (pedidos sin facturar)">sin facturar ${monedaCorta(f.vendido - f.cargos)}</span>` : "";
+    tabla.innerHTML = (d.noCierran.length ? `<div class="rs-nota" style="color:#9b3d2e;border-left:3px solid #9b3d2e;padding-left:8px;margin-bottom:8px"><b>Atención:</b> ${plural(d.noCierran.length, "cliente no cierra", "clientes no cierran")} (${d.noCierran.slice(0,5).map(f => escaparRs(f.empresa)).join(", ")}). Avisá a DUE: es un error del panel, no de Odoo.</div>` : "") +
+      (d.filas.length ? `<div class="fz-scroll"><table class="fz-tabla"><thead><tr>
+      <th>Cliente</th><th class="num">Saldo al cierre de ${nombreMesRs(ant)}</th><th class="num" title="Facturas y tickets a cuenta cargados en el mes">+ Cargado en el mes</th><th class="num" title="Pagos (incluidos cheques y en proceso) y notas de crédito">− Pagos y créditos</th><th class="num">= ${colFinal}</th></tr></thead><tbody>${
+      d.filas.map(f => `<tr${Math.abs((f.cierre || 0) + f.cargos - f.creditos - f.final) > 1 ? ' style="outline:2px solid #9b3d2e"' : ""}><td>${escaparRs(f.empresa)}${chipsCobranza(f)}${sinFacturar(f)}</td>
+        <td class="num">${moneda(f.cierre)}</td><td class="num">${moneda(f.cargos)}</td><td class="num">${moneda(f.creditos)}</td>
+        <td class="num"><b>${moneda(f.final)}</b></td></tr>`).join("")
+      }</tbody><tfoot><tr class="cm-total"><td>Total (${d.filas.length} clientes)</td><td class="num">${moneda(tot(x => x.cierre))}</td>
+        <td class="num">${moneda(tot(x => x.cargos))}</td><td class="num">${moneda(tot(x => x.creditos))}</td><td class="num">${moneda(tot(x => x.final))}</td></tr></tfoot></table></div>`
+      : `<div class="rs-vacio">No hay saldos ni cobros en este mes.</div>`);
+    nota.textContent = "Todo según la cuenta corriente de Odoo, y cada fila suma: saldo al cierre del mes anterior + lo cargado en el mes − pagos y notas de crédito = saldo final. " +
+      "Cargado: facturas y tickets a cuenta. Pagos y créditos: pagos recibidos (cheques y en proceso incluidos) y notas de crédito. " +
+      "\"Sin facturar\": vendido a cuenta en el mes que todavía no está en la cuenta del cliente. En negativo, saldo a favor del cliente.";
+    return;
+  }
   tabla.innerHTML = d.filas.length ? `<div class="fz-scroll"><table class="fz-tabla"><thead><tr>
       <th>Cliente</th><th class="num">Saldo al cierre de ${nombreMesRs(ant)}</th><th class="num">Vendido a cuenta</th><th class="num">Cobrado</th><th class="num">Saldo hoy</th></tr></thead><tbody>${
     d.filas.map(f => `<tr><td>${escaparRs(f.empresa)}${f.franco && d.quien === "todos" ? ` <span class="rs-chip chip-franco" title="Cliente de Franco">Franco</span>` : ""}${
@@ -1146,18 +1167,25 @@ function datosCobranza(mes){
   if(!cz) return null;
   const quien = (document.getElementById("fCobranzaQuien") || {}).value || "todos";
   const ant = mesAnteriorRs(mes), hayCierre = (cz.mesesCierre || []).includes(ant);
+  // Con los cargos y créditos de la cuenta (Odoo.gs nuevo) la fila cierra siempre:
+  // saldo al cierre anterior + cargado − acreditado = saldo final (hoy, o al cierre si el mes ya terminó).
+  const hayMov = hayCierre && (cz.mesesMov || []).includes(mes), mesTerminado = (cz.mesesCierre || []).includes(mes);
   const delMes = cz.pagos.filter(p => claveMesRs(new Date(p.fecha).getFullYear(), new Date(p.fecha).getMonth() + 1) === mes && (quien === "todos" || p.franco));
   const esCheque = p => /cheque/i.test(p.diario), enProc = p => /proceso/i.test(p.estado);
   const porEmp = {};
   cz.clientes.forEach(c => { if(quien === "todos" || c.franco) porEmp[c.empresa] = { empresa:c.empresa, franco:c.franco, cierre: hayCierre ? (c.cierre[ant] || 0) : null,
-    saldoHoy:c.saldoHoy, vendido:c.vendidoCuenta[mes] || 0, cobrado:0, cheques:0, enProceso:0 }; });
-  delMes.forEach(p => { const f = porEmp[p.empresa] = porEmp[p.empresa] || { empresa:p.empresa, franco:p.franco, cierre: hayCierre ? 0 : null, saldoHoy:null, vendido:0, cobrado:0, cheques:0, enProceso:0 };
+    saldoHoy:c.saldoHoy, vendido:c.vendidoCuenta[mes] || 0, cobrado:0, cheques:0, enProceso:0,
+    cargos:(c.cargos || {})[mes] || 0, creditos:(c.creditos || {})[mes] || 0, final: mesTerminado ? ((c.cierre || {})[mes] || 0) : (c.saldoHoy || 0) }; });
+  delMes.forEach(p => { const f = porEmp[p.empresa] = porEmp[p.empresa] || { empresa:p.empresa, franco:p.franco, cierre: hayCierre ? 0 : null, saldoHoy:null, vendido:0, cobrado:0, cheques:0, enProceso:0, cargos:0, creditos:0, final:0 };
     f.cobrado += p.importe; if(esCheque(p)) f.cheques += p.importe; if(enProc(p)) f.enProceso += p.importe; });
-  const filas = Object.values(porEmp).filter(f => Math.abs(f.saldoHoy || 0) > 0.5 || Math.abs(f.cierre || 0) > 0.5 || Math.abs(f.vendido) > 0.5 || Math.abs(f.cobrado) > 0.5)
-    .sort((a,b) => ((b.saldoHoy || 0) - (a.saldoHoy || 0)) || (b.cobrado - a.cobrado));
+  const filas = Object.values(porEmp).filter(f => Math.abs(f.saldoHoy || 0) > 0.5 || Math.abs(f.cierre || 0) > 0.5 || Math.abs(f.vendido) > 0.5 || Math.abs(f.cobrado) > 0.5 ||
+      Math.abs(f.cargos) > 0.5 || Math.abs(f.creditos) > 0.5 || Math.abs(f.final) > 0.5)
+    .sort((a,b) => hayMov ? (b.final - a.final) || (b.creditos - a.creditos) : ((b.saldoHoy || 0) - (a.saldoHoy || 0)) || (b.cobrado - a.cobrado));
+  // Control: si alguna fila no cierra (no debería pasar nunca), el panel lo avisa en rojo.
+  const noCierran = hayMov ? filas.filter(f => Math.abs((f.cierre || 0) + f.cargos - f.creditos - f.final) > 1) : [];
   const suma = (xs, f) => xs.reduce((s,x) => s + f(x), 0);
   const pagosTotal = suma(delMes, p => p.importe), contado = quien === "todos" ? (cz.contadoPOS[mes] || 0) : 0;
-  return { quien, hayCierre, filas, delMes, pagosTotal, contado, cobradoTotal: pagosTotal + contado,
+  return { quien, hayCierre, hayMov, mesTerminado, noCierran, filas, delMes, pagosTotal, contado, cobradoTotal: pagosTotal + contado,
     cheques: suma(delMes.filter(esCheque), p => p.importe), enProceso: suma(delMes.filter(enProc), p => p.importe),
     listaCheques: delMes.filter(esCheque).sort((a,b) => new Date(a.fecha) - new Date(b.fecha)),
     listaProceso: delMes.filter(p => enProc(p) && !esCheque(p)).sort((a,b) => new Date(a.fecha) - new Date(b.fecha)),
