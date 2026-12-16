@@ -2466,7 +2466,7 @@ function imprimirComisionMes(clave){
     ${m.estado === "a liquidar" ? `<p>En revisión. El total se informa cuando se liquide el mes.</p>`
       : `<p>Fijo ${moneda(m.fijo)} + comisión ${pctTexto(m.porcentaje)} sobre ${moneda(m.base)} vendidos y cobrados (${moneda(m.comision)}) = <b>${moneda(m.total)}</b></p>`}
     <p style="font-size:10px">Generado el ${fechaHora(new Date().toISOString())}.</p>
-    ${tablaCobradoMes(m, "")}${tablaNoSuman(noSumanDelMes(m.mes), "")}`;
+    ${tablaCobradoMes(m, "")}`;
   document.body.classList.add("modo-informe");
   window.print();
   setTimeout(()=>document.body.classList.remove("modo-informe"), 500);
@@ -2567,14 +2567,14 @@ function renderComision(){
       const detalle = `<div class="cm-detalle">
           <div class="cm-barra"><span>${plural((m.items || []).filter(x => x.incluido !== false).length, "pedido suma", "pedidos suman")} en ${nombreMesRs(m.mes)}</span>
             <button type="button" class="btn-descarga" onclick="imprimirComisionMes('${m.mes}')">Imprimir este detalle</button></div>
-          <div class="cm-scroll">${tablaCobradoMes(m, "fz-tabla cm-tabla")}${tablaNoSuman(noSumanDelMes(m.mes), "fz-tabla cm-tabla")}</div>
+          <div class="cm-scroll">${tablaCobradoMes(m, "fz-tabla cm-tabla")}</div>
         </div>`;
       return `<details class="cobro-mes${enCurso ? " cobro-mes--curso" : ""}"><summary class="cobro-mes__resumen">${cabecera}<span class="cobro-mes__ver">Tocá para ver qué pedidos suman ▾</span></summary>${detalle}</details>`;
     }).join("");
     // Lo vendido que todavía no se cobró: le va a sumar en el mes en que el cliente pague.
     const pend = COMISION_FRANCO.pendientes || [];
     // Igual para todos: la vista de Franco no cambia según quién mira.
-    const avisoMes = `<div class="rs-nota" style="margin-top:0">El mes en curso se informa cuando la gerencia lo liquida. Lo que tus clientes paguen de lo que falta cobrar (ver "Clientes: cobros y anticipos") te suma en el mes en que lo pagan.</div>`;
+    const avisoMes = `<div class="rs-nota" style="margin-top:0">Lo que tus clientes paguen de lo que falta cobrar (ver "Clientes: cobros y anticipos") te suma en el mes en que lo pagan.</div>`;
     renderClientesFranco(pend, COMISION_FRANCO.anticipos || []);
     cont.innerHTML = avisoMes + tarjetas + `<div class="rs-nota" style="margin-top:0">La comisión se paga sobre lo vendido y cobrado: suma lo que pagan los clientes con Oportunidad de Franco Ganada en el CRM, lo cargue quien lo cargue, desde el momento en que se creó la oportunidad (las compras anteriores no suman); las cuentas que le pasaron, desde la fecha acordada; y los pedidos que cargó él. Cada pago del cliente cancela primero lo más viejo que debe; lo pagado en el mostrador cuenta el mismo día. Tramos: hasta $18M 2,5% · hasta $30M 3% · más de $30M 3,5%, sobre todo lo cobrado en el mes.${COMISION_FRANCO.ultimoPago ? ` Último pago registrado en Odoo: ${fechaCorta(COMISION_FRANCO.ultimoPago)}.` : ""}</div>`;
   }
