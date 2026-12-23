@@ -40,6 +40,10 @@
   .sidebar__pie{border-top:1px solid #2c2a24; padding:14px 10px 0; display:flex; flex-direction:column; gap:10px;}
   .topbar__meta{font-size:11.5px; color:#8f8c7e;}
   .topbar__meta strong{color:var(--crema); font-weight:700;}
+  .aviso-datos{font-size:12.5px; line-height:1.45; color:var(--texto-sec); margin-bottom:16px;}
+  .aviso-datos b{color:var(--negro);}
+  .aviso-datos--viejo{background:#f8e9e5; border:1px solid #9b3d2e; border-radius:10px; padding:10px 14px; color:#7a2f23;}
+  body.sin-sesion .aviso-datos{display:none !important;}
   .sidebar__fondo{display:none;}
 
   .app__cuerpo{flex:1; min-width:0; display:flex; flex-direction:column;}
@@ -432,7 +436,7 @@
       <button class="tab" data-tab="costos" id="tabCostos" style="display:none;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M2 20h20"/><circle cx="19" cy="6" r="2.5"/></svg><span>Costos</span></button>
   </nav>
   <div class="sidebar__pie">
-    <div class="topbar__meta">Última actualización<br><strong id="actualizado">—</strong></div>
+    <div class="topbar__meta">Datos de Odoo al<br><strong id="actualizado">—</strong></div>
     <div class="topbar__usuario" id="usuario" style="display:none;"><span id="usuarioEmail"></span><button onclick="salir()">Salir</button></div>
   </div>
 </aside>
@@ -466,12 +470,13 @@
     </form>
     <div class="login__msg" id="loginMsg"></div>
   </div>
+  <div id="avisoDatos" class="aviso-datos" style="display:none;"></div>
   <div id="contenido">
     <div class="estado" id="cargando">Cargando datos desde la Base…</div>
   </div>
 </main>
 
-<footer id="pie" style="display:none;">Datos leídos en vivo desde la Base. Los filtros de "Resumen empresa" afectan solo a esa pestaña; Gestión Vendedor tiene sus propios filtros para analizar sus clientes.</footer>
+<footer id="pie" style="display:none;">Los datos salen de Odoo y se actualizan varias veces por día, no al instante. Los filtros de "Resumen empresa" afectan solo a esa pestaña; Gestión Vendedor tiene sus propios filtros para analizar sus clientes.</footer>
 </div>
 </div>
 
@@ -663,7 +668,7 @@ function fechaHora(iso){
   const d = new Date(iso);
   if(isNaN(d)) return "—";
   return d.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"numeric"}) + " " +
-         d.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+         d.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 }
 function fechaCorta(iso){
   if(!iso) return "—";
@@ -1067,7 +1072,7 @@ function prepararCobros(permisos){
     const meses = [...new Set(LINEAS.filter(l => l.sistema === "POS").map(claveMesLinea))].sort().reverse();
     sel.innerHTML = meses.map(m => `<option value="${m}">${nombreMesRs(m, true)}</option>`).join("");
     sel.addEventListener("change", renderCobros);
-    document.getElementById("fCobranzaQuien").addEventListener("change", () => renderCobrosFranco(sel.value));
+    ["fCobranzaQuien","fCobranzaUnidad"].forEach(id => document.getElementById(id).addEventListener("change", () => renderCobrosFranco(sel.value)));
     renderCobros();
   }
   if(puede("compras")) renderInsumos();
@@ -1149,6 +1154,15 @@ function renderCobrosFranco(mes){
     tabla.innerHTML = `<div class="rs-vacio">Falta actualizar el script para ver la cobranza de toda la empresa.</div>`;
     return;
   }
+  const unidad = document.getElementById("fCobranzaUnidad").value;
+  document.getElementById("cobranzaUnidades").innerHTML = "";
+  if(unidad !== "todas"){
+    if(deudaUnidades()) return renderCobranzaUnidad(mes, unidad);
+    kpis.innerHTML = ""; sub.textContent = ""; nota.textContent = "";
+    tabla.innerHTML = `<div class="rs-vacio">La separación por unidad aparece después de la próxima actualización desde Odoo.</div>`;
+    return;
+  }
+  if(deudaUnidades()) document.getElementById("cobranzaUnidades").innerHTML = `<div class="panel panel--full"><h3>De quién es la deuda, hoy</h3><div class="panel__sub">Elegí una unidad en el filtro para ver sus clientes</div>${avisoNoCierran(deudaUnidades().noCierran)}<div class="fz-scroll">${cuadroUnidades(d.quien, "fz-tabla")}</div></div>`;
   const ant = mesAnteriorRs(mes), hayCierre = d.hayCierre;
   kpis.innerHTML = `
     <div class="kpi"><div class="kpi__label">Cobrado en ${nombreMesRs(mes)}</div><div class="kpi__valor">${monedaCorta(d.cobradoTotal)}</div><div class="kpi__sub">Pagos ${monedaCorta(d.pagosTotal)}${d.quien === "todos" ? ` + mostrador al contado ${monedaCorta(d.contado)}` : ""}</div></div>
@@ -1172,7 +1186,7 @@ function renderCobrosFranco(mes){
         <td class="num">${moneda(f.cierre)}</td><td class="num">${moneda(f.cargos)}</td><td class="num">${moneda(f.creditos)}</td>
         <td class="num"><b>${moneda(f.final)}</b></td></tr>`).join("")
       }</tbody><tfoot><tr class="cm-total"><td>Total (${d.filas.length} clientes)</td><td class="num">${moneda(tot(x => x.cierre))}</td>
-        <td class="num">${moneda(tot(x => x.cargos))}</td><td class="num">${moneda(tot(x => x.creditos))}</td><td class="num">${moneda(tot(x => x.final))}</td></tr></tfoot></table></div>`
+        <td class="num">${moneda(tot(x => x.cargos))}</td><td class="num">${moneda(tot(x => x.creditos))}</td><td class="num">${moneda(tot(x => x.final))}</td></tr>${filasRevisar(d)}</tfoot></table></div>`
       : `<div class="rs-vacio">No hay saldos ni cobros en este mes.</div>`);
     nota.textContent = "Todo según la cuenta corriente de Odoo, y cada fila suma: saldo al cierre del mes anterior + lo cargado en el mes − pagos y notas de crédito = saldo final. " +
       "Cargado: facturas y tickets a cuenta. Pagos y créditos: pagos recibidos (cheques y en proceso incluidos) y notas de crédito. " +
@@ -1211,24 +1225,114 @@ function datosCobranza(mes){
     cargos:(c.cargos || {})[mes] || 0, creditos:(c.creditos || {})[mes] || 0, final: mesTerminado ? ((c.cierre || {})[mes] || 0) : (c.saldoHoy || 0) }; });
   delMes.forEach(p => { const f = porEmp[p.empresa] = porEmp[p.empresa] || { empresa:p.empresa, franco:p.franco, cierre: hayCierre ? 0 : null, saldoHoy:null, vendido:0, cobrado:0, cheques:0, enProceso:0, cargos:0, creditos:0, final:0 };
     f.cobrado += p.importe; if(esCheque(p)) f.cheques += p.importe; if(enProc(p)) f.enProceso += p.importe; });
-  const filas = Object.values(porEmp).filter(f => Math.abs(f.saldoHoy || 0) > 0.5 || Math.abs(f.cierre || 0) > 0.5 || Math.abs(f.vendido) > 0.5 || Math.abs(f.cobrado) > 0.5 ||
+  // Las cuentas a revisar (hoja Cuentas_unidad) no van entre los clientes: se suman aparte, al pie.
+  const aRevisar = new Set(cz.clientes.filter(c => c.revisar).map(c => c.empresa));
+  const todasFilas = Object.values(porEmp).filter(f => Math.abs(f.saldoHoy || 0) > 0.5 || Math.abs(f.cierre || 0) > 0.5 || Math.abs(f.vendido) > 0.5 || Math.abs(f.cobrado) > 0.5 ||
       Math.abs(f.cargos) > 0.5 || Math.abs(f.creditos) > 0.5 || Math.abs(f.final) > 0.5)
     .sort((a,b) => hayMov ? (b.final - a.final) || (b.creditos - a.creditos) : ((b.saldoHoy || 0) - (a.saldoHoy || 0)) || (b.cobrado - a.cobrado));
+  const filas = todasFilas.filter(f => !aRevisar.has(f.empresa)), revisar = todasFilas.filter(f => aRevisar.has(f.empresa));
   // Control: si alguna fila no cierra (no debería pasar nunca), el panel lo avisa en rojo.
-  const noCierran = hayMov ? filas.filter(f => Math.abs((f.cierre || 0) + f.cargos - f.creditos - f.final) > 1) : [];
+  const noCierran = hayMov ? todasFilas.filter(f => Math.abs((f.cierre || 0) + f.cargos - f.creditos - f.final) > 1) : [];
   const suma = (xs, f) => xs.reduce((s,x) => s + f(x), 0);
   const pagosTotal = suma(delMes, p => p.importe), contado = quien === "todos" ? (cz.contadoPOS[mes] || 0) : 0;
-  return { quien, hayCierre, hayMov, mesTerminado, noCierran, filas, delMes, pagosTotal, contado, cobradoTotal: pagosTotal + contado,
+  return { quien, hayCierre, hayMov, mesTerminado, noCierran, filas, revisar, delMes, pagosTotal, contado, cobradoTotal: pagosTotal + contado,
     cheques: suma(delMes.filter(esCheque), p => p.importe), enProceso: suma(delMes.filter(enProc), p => p.importe),
     listaCheques: delMes.filter(esCheque).sort((a,b) => new Date(a.fecha) - new Date(b.fecha)),
     listaProceso: delMes.filter(p => enProc(p) && !esCheque(p)).sort((a,b) => new Date(a.fecha) - new Date(b.fecha)),
     totSaldoHoy: suma(filas.filter(f => (f.saldoHoy || 0) > 0), f => f.saldoHoy), totCierre: suma(filas.filter(f => (f.cierre || 0) > 0), f => f.cierre) };
 }
 
+// Al pie de la tabla: las cuentas a revisar y el total que da Odoo.
+function filasRevisar(d){
+  if(!d.revisar.length) return "";
+  const fila = (t, xs, c) => `<tr class="${c}"><td>${t}</td>${["cierre","cargos","creditos","final"].map(k => `<td class="num">${moneda(xs.reduce((s,f) => s + (f[k] || 0), 0))}</td>`).join("")}</tr>`;
+  return fila(`Cuentas a revisar (${d.revisar.map(f => escaparRs(f.empresa)).join(", ")})`, d.revisar, "") + fila("Total según Odoo", d.filas.concat(d.revisar), "cm-total");
+}
+
+// ---------- Cobranza por unidad de negocio (reunión del 22/12) ----------
+// Cobros.gs manda cada cliente separado en Cantera, Depósito, Obra y "Sin origen" (ver Odoo.gs).
+const NOMBRE_UNIDAD_DEUDA = { "Cantera":"Cantera", "Depósito":"Depósito", "Obra":"Entrega en obra", "Sin origen":"Sin origen" };
+function deudaUnidades(){ return COBROS_FRANCO && COBROS_FRANCO.cobranza && COBROS_FRANCO.cobranza.deuda || null; }
+
+function datosCobranzaUnidad(mes, unidad){
+  const cz = COBROS_FRANCO.cobranza, quien = document.getElementById("fCobranzaQuien").value, ant = mesAnteriorRs(mes);
+  const hayMov = (cz.mesesCierre || []).includes(ant) && (cz.mesesMov || []).includes(mes), mesTerminado = (cz.mesesCierre || []).includes(mes);
+  const filas = cz.deuda.filas.filter(f => f.unidad === unidad && (quien === "todos" || f.franco)).map(f => ({ empresa:f.empresa, franco:f.franco, otras:f.otras, desde:f.desde, mas30:f.mas30,
+      cierre:f.cierre[ant] || 0, cargos:f.cargos[mes] || 0, creditos:f.creditos[mes] || 0, final: mesTerminado ? (f.cierre[mes] || 0) : f.hoy }))
+    .filter(f => [f.cierre, f.cargos, f.creditos, f.final].some(v => Math.abs(v) > 0.5)).sort((a,b) => b.final - a.final || b.creditos - a.creditos);
+  return { quien, ant, hayMov, mesTerminado, filas, solo: filas.filter(f => !f.otras.length), varias: filas.filter(f => f.otras.length),
+    noCierran: hayMov ? filas.filter(f => Math.abs(f.cierre + f.cargos - f.creditos - f.final) > 1) : [] };
+}
+
+function tablaCobranzaUnidad(d, mes, xs, clase){
+  const tot = k => xs.reduce((s,f) => s + f[k], 0), m = d.hayMov, verDias = !d.mesTerminado;
+  const dias = f => f.final > 0.5 && f.desde ? diasDesde(f.desde) : null;
+  return `<table class="${clase}"><thead><tr><th>Cliente</th>${m ? `<th class="num">Saldo al cierre de ${nombreMesRs(d.ant)}</th><th class="num">+ Cargado en el mes</th><th class="num">− Cobrado y créditos</th>` : ""}<th class="num">${m ? "= " : ""}${d.mesTerminado ? `Saldo al cierre de ${nombreMesRs(mes)}` : "Debe hoy"}</th>${verDias ? `<th class="num">Desde hace</th>` : ""}</tr></thead><tbody>${
+    xs.map(f => `<tr><td>${escaparRs(f.empresa)}${f.franco && d.quien === "todos" ? ` <span class="rs-chip chip-franco">Franco</span>` : ""}</td>${m ? `<td class="num">${moneda(f.cierre)}</td><td class="num">${moneda(f.cargos)}</td><td class="num">${moneda(f.creditos)}</td>` : ""}<td class="num"><b>${moneda(f.final)}</b></td>${
+      verDias ? `<td class="num"${dias(f) > 30 ? ' style="color:#9b3d2e;font-weight:700"' : ""}>${dias(f) === null ? "—" : plural(dias(f), "día", "días")}</td>` : ""}</tr>`).join("")
+  }</tbody><tfoot><tr class="cm-total"><td>Total (${plural(xs.length, "cliente", "clientes")})</td>${m ? `<td class="num">${moneda(tot("cierre"))}</td><td class="num">${moneda(tot("cargos"))}</td><td class="num">${moneda(tot("creditos"))}</td>` : ""}<td class="num">${moneda(tot("final"))}</td>${verDias ? "<td></td>" : ""}</tr></tfoot></table>`;
+}
+
+function bloquesCobranzaUnidad(d, mes, unidad, clase, envolver){
+  const n = NOMBRE_UNIDAD_DEUDA[unidad], total = d.filas.reduce((s,f) => s + f.final, 0);
+  if(!d.filas.length) return `<div class="rs-vacio">No hay deuda ni movimientos en este mes.</div>`;
+  if(unidad === "Sin origen") return envolver(tablaCobranzaUnidad(d, mes, d.filas, clase));
+  return (d.solo.length ? `<h4 style="margin:6px 0 4px">Compran solo en ${n.toLowerCase()}</h4>${envolver(tablaCobranzaUnidad(d, mes, d.solo, clase))}` : "") +
+    (d.varias.length ? `<h4 style="margin:18px 0 2px">Compran también en otra unidad</h4><div class="panel__sub">Solo la parte de ${n.toLowerCase()}. Reparto estimado: el pago que no está aplicado a una factura en Odoo cancela lo más viejo que deba el cliente.</div>${envolver(tablaCobranzaUnidad(d, mes, d.varias, clase))}` : "") +
+    (d.solo.length && d.varias.length ? `<p style="margin-top:12px;font-weight:800">Total ${n.toLowerCase()}: ${moneda(total)}</p>` : "");
+}
+
+function renderCobranzaUnidad(mes, unidad){
+  const d = datosCobranzaUnidad(mes, unidad), n = NOMBRE_UNIDAD_DEUDA[unidad], suma = (k, xs) => (xs || d.filas).reduce((s,f) => s + f[k], 0), deben = d.filas.filter(f => f.final > 0.5);
+  document.getElementById("cobrosFrancoKpis").innerHTML = `
+    <div class="kpi"><div class="kpi__label">${d.mesTerminado ? `Debían al cierre de ${nombreMesRs(mes)}` : "Deben hoy"} · ${n}</div><div class="kpi__valor">${monedaCorta(suma("final"))}</div><div class="kpi__sub">${plural(deben.length, "cliente", "clientes")}</div></div>
+    <div class="kpi"><div class="kpi__label">Solo en ${n.toLowerCase()}</div><div class="kpi__valor">${monedaCorta(suma("final", d.solo))}</div><div class="kpi__sub">Clientes que no compran en otra unidad</div></div>
+    ${d.mesTerminado ? "" : `<div class="kpi"><div class="kpi__label">Más de 30 días</div><div class="kpi__valor">${monedaCorta(suma("mas30"))}</div><div class="kpi__sub">${porcentajeTexto(suma("mas30"), suma("final"))} de la deuda</div></div>`}
+    ${d.hayMov ? `<div class="kpi"><div class="kpi__label">Cobrado en ${nombreMesRs(mes)}</div><div class="kpi__valor">${monedaCorta(suma("creditos"))}</div><div class="kpi__sub">Pagos y notas de crédito, sin el contado de mostrador</div></div>` : ""}`;
+  document.getElementById("cobrosFrancoSub").textContent = `${d.quien === "franco" ? "Clientes de Franco" : "Todos los clientes"} en ${n.toLowerCase()}, el que más debe arriba. Movimientos de ${nombreMesRs(mes, true)}.`;
+  document.getElementById("cobrosFrancoTabla").innerHTML = avisoNoCierran(d.noCierran.map(f => f.empresa).concat(deudaUnidades().noCierran)) +
+    bloquesCobranzaUnidad(d, mes, unidad, "fz-tabla", t => `<div class="fz-scroll">${t}</div>`);
+  document.getElementById("cobrosFrancoNota").textContent = unidad === "Sin origen"
+    ? "Facturas sueltas y saldos iniciales que en Odoo no tienen pedido. Administración puede asignarlos a una unidad en la hoja Cuentas_unidad de la planilla."
+    : "La unidad sale del almacén del pedido o del punto de venta. Si el cliente compra en una sola unidad, también se suman ahí sus facturas sin pedido.";
+}
+
+function avisoNoCierran(nombres){
+  const xs = [...new Set(nombres)];
+  return xs.length ? `<div class="rs-nota" style="color:#9b3d2e;border-left:3px solid #9b3d2e;padding-left:8px;margin-bottom:8px"><b>Atención:</b> ${plural(xs.length, "cliente no cierra", "clientes no cierran")} con el saldo de Odoo (${xs.slice(0,5).map(escaparRs).join(", ")}). Avisá a DUE.</div>` : "";
+}
+
+// Cuadro que reparte el saldo de hoy: unidades + cuentas a revisar + saldos a favor = total de Odoo.
+function cuadroUnidades(quien, clase){
+  const du = deudaUnidades(); if(!du) return "";
+  const filas = du.filas.filter(f => quien === "todos" || f.franco), tot = u => filas.filter(f => f.unidad === u).reduce((s,f) => s + f.hoy, 0);
+  const nDeben = u => filas.filter(f => f.unidad === u && f.hoy > 0.5).length;
+  const us = Object.keys(NOMBRE_UNIDAD_DEUDA), deuda = us.reduce((s,u) => s + tot(u), 0), favor = tot("Saldo a favor");
+  const rev = quien === "todos" ? du.revisar : [], totRev = rev.reduce((s,r) => s + r.hoy, 0);
+  const fila = (t, n, v, c) => `<tr${c || ""}><td>${t}</td><td class="num">${n}</td><td class="num">${moneda(v)}</td></tr>`;
+  return `<table class="${clase}"><thead><tr><th>Unidad</th><th class="num">Clientes</th><th class="num">Deben hoy</th></tr></thead><tbody>${
+    us.map(u => fila(NOMBRE_UNIDAD_DEUDA[u], nDeben(u), tot(u))).join("")}${fila("Deuda de clientes", "", deuda, ' class="cm-total"')}${
+    rev.length ? fila(`Cuentas a revisar <span style="color:var(--texto-sec)">(${rev.map(r => escaparRs(r.empresa)).join(", ")})</span>`, rev.length, totRev) : ""}${
+    fila("Saldos a favor y cuentas internas", filas.filter(f => f.unidad === "Saldo a favor" && f.hoy < -0.5).length, favor)}</tbody>
+    <tfoot>${fila("Saldo total en Odoo", "", deuda + totRev + favor, ' class="cm-total"')}</tfoot></table>`;
+}
+
+function imprimirCobranzaUnidad(mes, unidad){
+  const d = datosCobranzaUnidad(mes, unidad);
+  document.getElementById("imprimirInforme").innerHTML = `<h2>${NOMBRE_UNIDAD_DEUDA[unidad]}: cobranza de ${nombreMesRs(mes, true)} — Cantera Palumbo</h2>
+    <p>${d.quien === "franco" ? "Solo clientes de Franco" : "Todos los clientes"} · generado el ${fechaHora(new Date().toISOString())}</p>
+    ${bloquesCobranzaUnidad(d, mes, unidad, "", t => t)}`;
+  document.body.classList.add("modo-informe");
+  window.print();
+  setTimeout(() => document.body.classList.remove("modo-informe"), 500);
+}
+
 // Hoja corta para imprimir: cobrado del mes, cheques, en proceso y quiénes deben más.
 function imprimirCobranza(){
   const mes = document.getElementById("fCobrosMes").value, d = datosCobranza(mes);
   if(!d) return;
+  const unidad = document.getElementById("fCobranzaUnidad").value;
+  if(unidad !== "todas"){ if(deudaUnidades()) imprimirCobranzaUnidad(mes, unidad); return; }
   const ant = mesAnteriorRs(mes);
   const tablaPagos = xs => xs.length ? `<table><thead><tr><th>Fecha</th><th>Cliente</th><th>Pago</th><th>Diario</th><th>Estado</th><th style="text-align:right">Importe</th></tr></thead><tbody>${
       xs.map(p => `<tr><td>${fechaCorta(p.fecha)}</td><td>${escaparRs(p.empresa)}</td><td>${escaparRs(p.ref)}</td><td>${escaparRs(p.diario)}</td><td>${escaparRs(p.estado)}</td><td style="text-align:right">${moneda(p.importe)}</td></tr>`).join("")
@@ -1246,6 +1350,7 @@ function imprimirCobranza(){
       <tr><th>A cobrar hoy</th><td style="text-align:right"><b>${moneda(d.totSaldoHoy)}</b></td></tr>
       ${d.hayCierre ? `<tr><td>A cobrar al cierre de ${nombreMesRs(ant)}</td><td style="text-align:right">${moneda(d.totCierre)}</td></tr>` : ""}
     </tbody></table>
+    ${deudaUnidades() ? `<h3>De quién es la deuda, hoy</h3>${cuadroUnidades(d.quien, "")}` : ""}
     <h3>Cheques del mes (${d.listaCheques.length})</h3>${tablaPagos(d.listaCheques)}
     <h3>Otros pagos en proceso (${d.listaProceso.length})</h3>${tablaPagos(d.listaProceso)}
     <h3>Los que más deben hoy</h3>${deben.length ? `<table><thead><tr><th>Cliente</th><th style="text-align:right">Saldo al cierre de ${nombreMesRs(ant)}</th><th style="text-align:right">Cobrado en el mes</th><th style="text-align:right">Saldo hoy</th></tr></thead><tbody>${
@@ -2185,7 +2290,7 @@ function revisionCRMLiquidacionHtml(mes){
   const faltan = s.pendientes.length, ok = s.corregidos.length;
   const lista = (xs) => `<ul style="margin:6px 0 0 18px;font-size:13px">${xs.map(x => `<li>${escaparRs(x)}</li>`).join("")}</ul>`;
   const plegado = (titulo, xs, abierto) => xs.length ? `<details${abierto ? " open" : ""} style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;font-size:13px">${titulo} (${xs.length})</summary>${lista(xs)}</details>` : "";
-  const detalle = `<div style="font-size:12px;color:var(--texto-sec);margin-top:4px">Revisión mandada el ${fechaCorta(s.enviado)}. Se controla con los datos de Odoo de cada mañana: si Franco corrigió hoy, se ve mañana.</div>` +
+  const detalle = `<div style="font-size:12px;color:var(--texto-sec);margin-top:4px">Revisión mandada el ${fechaCorta(s.enviado)}. Lo que Franco corrige en Odoo se ve acá después de la próxima actualización.</div>` +
     plegado("Falta corregir", s.pendientes, false) + plegado("Ya corregido", s.corregidos, false) + plegado("Apareció después del mail (no frena la liquidación)", s.nuevos || [], false);
   if(!faltan){
     return cartel("#5f6f3d", "#eef1e4", "✓ Listo para liquidar",
@@ -2448,7 +2553,7 @@ async function liquidarMesPanel(clave){
   const btn = document.getElementById("btnLiquidar");
   btn.disabled = true; btn.textContent = "Liquidando…";
   try{
-    const r = await llamarScript("liquidar", { token: leerSesion(), mes: clave });
+    const r = await llamarScript("liquidar", { token: leerSesion(), mes: clave, base: m.base });
     if(r.error) throw new Error(r.error === "sesion" ? "Tu sesión venció. Ingresá de nuevo." : r.error);
     alert("Listo: " + nombreMesRs(clave, true) + " quedó liquidado.");
     cargar();
@@ -2489,6 +2594,80 @@ document.addEventListener("click", e => {
 function restaurarParteGestion(){
   let p = null; try { p = localStorage.getItem("gvParte"); } catch(e) {}
   mostrarParteGestion(p || "desempeno", true);
+}
+
+// ---------- Gestión Vendedor → Mis clientes: buscador de los clientes de Franco (reunión del 22/12) ----------
+// Solo con las compras que ya ve en su vista (deFranco) y lo que falta cobrar de ellas.
+let chartMiCliente = null;
+function empresaRs(c){ return String(c || "").split(",")[0].trim().toUpperCase(); }
+function lineasMisClientes(){ return LINEAS.filter(l => l.deFranco && !esAnonimoRs(l.cliente) && Math.abs(l.total) >= 0.5); }
+
+function prepararMisClientes(){
+  const nombres = [...new Set(lineasMisClientes().map(l => empresaRs(l.cliente)))].sort((a,b) => a.localeCompare(b, "es"));
+  document.getElementById("misClientesLista").innerHTML = nombres.map(n => `<option value="${escaparRs(n)}"></option>`).join("");
+  const inp = document.getElementById("inputMiCliente");
+  inp.addEventListener("input", () => { if(!inp.value.trim() || nombres.includes(inp.value.trim().toUpperCase())) mostrarMiCliente(inp.value); });
+  inp.addEventListener("keydown", e => { if(e.key === "Enter") mostrarMiCliente(inp.value); });
+}
+
+// Cómo viene: los últimos 30 días contra el promedio de 30 días de los 90 anteriores (así el mes en
+// curso, que está incompleto, no parece una caída).
+function tendenciaMiCliente(ls, hoy){
+  const dia = 86400000, edad = l => (hoy - new Date(l.fecha)) / dia, primera = Math.max(...ls.map(edad));
+  const ult = ls.filter(l => edad(l) < 30).reduce((s,l) => s + l.total, 0);
+  const ventana = Math.min(primera, 120) - 30;
+  if(ventana < 30) return { ult, prom:null, t:"Todavía es pronto para comparar", c:"chip-proceso" };
+  const prom = ls.filter(l => edad(l) >= 30 && edad(l) < 120).reduce((s,l) => s + l.total, 0) / ventana * 30;
+  const v = prom > 0 ? ult / prom - 1 : null;
+  return v === null ? { ult, prom, t: ult > 0 ? "Volvió a comprar" : "Sin compras", c:"chip-proceso" }
+    : ult <= 0 ? { ult, prom, t:"No compró en 30 días", c:"chip-duda" }
+    : v > 0.15 ? { ult, prom, t:"Viene comprando más", c:"chip-franco" }
+    : v < -0.15 ? { ult, prom, t:"Viene comprando menos", c:"chip-duda" } : { ult, prom, t:"Se mantiene", c:"chip-cheque" };
+}
+
+function mostrarMiCliente(texto){
+  const cont = document.getElementById("miClienteCont"), q = String(texto || "").trim().toUpperCase();
+  if(chartMiCliente){ chartMiCliente.destroy(); chartMiCliente = null; }
+  if(!q){ cont.innerHTML = ""; return; }
+  const todas = lineasMisClientes(), nombres = [...new Set(todas.map(l => empresaRs(l.cliente)))];
+  const hallados = nombres.includes(q) ? [q] : nombres.filter(n => n.includes(q));
+  if(hallados.length !== 1){
+    cont.innerHTML = hallados.length ? `<div class="rs-vacio">Hay ${hallados.length} clientes con ese nombre: ${hallados.slice(0,8).map(escaparRs).join(" · ")}. Elegí uno de la lista.</div>`
+      : `<div class="rs-vacio">No está entre tus clientes. Fijate cómo figura en Odoo.</div>`;
+    return;
+  }
+  const nombre = hallados[0], ls = todas.filter(l => empresaRs(l.cliente) === nombre), hoy = new Date();
+  const total = ls.reduce((s,l) => s + l.total, 0), compras = ls.filter(l => l.total > 0);
+  const dias = [...new Set(compras.map(l => diaLocalRs(l.fecha)))].sort(), ultima = dias[dias.length - 1];
+  const cadaCuanto = dias.length > 1 ? Math.round((new Date(ultima) - new Date(dias[0])) / 86400000 / (dias.length - 1)) : null;
+  const sinComprar = ultima ? Math.max(0, Math.floor((new Date(diaLocalRs(hoy.toISOString())) - new Date(ultima)) / 86400000)) : null;
+  const porMes = {}, vol = {}; ls.forEach(l => { const m = claveMesLinea(l); porMes[m] = (porMes[m] || 0) + l.total; if(normalizarUnidad(l.unidad) === "m³") vol[m] = (vol[m] || 0) + cantidadNumero(l.cantidad); });
+  // Todos los meses desde la primera compra, también los que no compró.
+  const meses = [], fin = claveMesRs(hoy.getFullYear(), hoy.getMonth() + 1);
+  for(let m = Object.keys(porMes).sort()[0]; m <= fin; ){ meses.push(m); const [a,mm] = m.split("-").map(Number); m = mm === 12 ? claveMesRs(a + 1, 1) : claveMesRs(a, mm + 1); }
+  const t = tendenciaMiCliente(ls, hoy);
+  const pend = ((COMISION_FRANCO && COMISION_FRANCO.pendientes) || []).filter(p => empresaRs(p.cliente) === nombre), debe = pend.reduce((s,p) => s + p.pendiente, 0);
+  const prod = {}; ls.forEach(l => { const p = prod[l.producto] = prod[l.producto] || { total:0, cant:0, unidad:l.unidad }; p.total += l.total; p.cant += cantidadNumero(l.cantidad); });
+  const productos = Object.entries(prod).sort((a,b) => b[1].total - a[1].total);
+  const nDia = {}; dias.forEach(d => { const k = new Date(d + "T12:00:00").getDay(); nDia[k] = (nDia[k] || 0) + 1; });
+  const diaTop = dias.length >= 3 ? Object.entries(nDia).sort((a,b) => b[1] - a[1])[0] : null;
+  cont.innerHTML = `<h3 style="margin:4px 0 10px">${escaparRs(nombre)} <span class="rs-chip ${t.c}">${t.t}</span></h3>
+    <div class="kpis">
+      <div class="kpi"><div class="kpi__label">Últimos 30 días</div><div class="kpi__valor">${monedaCorta(t.ult)}</div><div class="kpi__sub">${t.prom === null ? "Cliente reciente: sin período anterior" : `Venía en ${monedaCorta(t.prom)} cada 30 días`}</div></div>
+      <div class="kpi"><div class="kpi__label">Última compra</div><div class="kpi__valor">${sinComprar === null ? "—" : (sinComprar === 0 ? "Hoy" : `Hace ${plural(sinComprar, "día", "días")}`)}</div><div class="kpi__sub">${cadaCuanto ? `Compra cada ${plural(cadaCuanto, "día", "días")} en promedio` : "Compró un solo día"}${diaTop ? ` · más los ${DIAS[diaTop[0]].toLowerCase()}` : ""}</div></div>
+      <div class="kpi"><div class="kpi__label">Le falta pagar</div><div class="kpi__valor">${monedaCorta(debe)}</div><div class="kpi__sub">${pend.length ? `${plural(pend.length, "pedido", "pedidos")} · el más viejo, hace ${Math.max(...pend.map(p => diasDesde(p.fecha)))} días` : "Está al día con tus ventas"}</div></div>
+      <div class="kpi"><div class="kpi__label">Comprado en total</div><div class="kpi__valor">${monedaCorta(total)}</div><div class="kpi__sub">Desde ${fechaDiaRs(diaLocalRs(ls.reduce((m,l) => !m || l.fecha < m ? l.fecha : m, "")))}</div></div>
+    </div>
+    <div class="paneles paneles--2">
+      <div class="panel"><h3>Compras por mes</h3><div class="panel__sub">El último mes está en curso</div><canvas id="chartMiCliente"></canvas></div>
+      <div class="panel"><h3>Qué compra</h3><div class="fz-scroll"><table class="fz-tabla"><thead><tr><th>Producto</th><th class="num">Cantidad</th><th class="num">Total</th></tr></thead><tbody>${
+        productos.map(([p,x]) => `<tr><td>${escaparRs(p)}</td><td class="num">${x.cant.toLocaleString("es-AR", {maximumFractionDigits:1})} ${escaparRs(x.unidad || "")}</td><td class="num">${moneda(x.total)}</td></tr>`).join("")
+      }</tbody><tfoot><tr class="cm-total"><td>Total</td><td></td><td class="num">${moneda(total)}</td></tr></tfoot></table></div></div>
+    </div>`;
+  chartMiCliente = new Chart(document.getElementById("chartMiCliente"), { type:"bar",
+    data:{ labels: meses.map(m => nombreMesRs(m)), datasets:[{ data: meses.map(m => porMes[m] || 0), backgroundColor: meses.map((m,i) => i === meses.length - 1 ? "#c3cca9" : "#5f6f3d"), borderRadius:3 }] },
+    options:{ layout:{ padding:{ top:22 } }, plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label: c => moneda(c.parsed.y), afterLabel: c => vol[meses[c.dataIndex]] ? vol[meses[c.dataIndex]].toLocaleString("es-AR", {maximumFractionDigits:1}) + " m³" : "" } },
+      datalabels:{ anchor:"end", align:"end", offset:2, font:{ size:10, weight:"700" }, formatter: v => monedaCorta(v) } }, scales:{ x:{ grid:{ display:false } }, y:{ ticks:{ callback: v => monedaCorta(v) } } } } });
 }
 
 // Parte "Clientes": anticipos (cuánto le queda a cada uno) y lo que falta cobrar, agrupado por cliente.
@@ -3035,6 +3214,20 @@ function buscarCliente(nombreExacto){
   });
 }
 
+// Hasta qué hora de Odoo llegan los datos. No es la hora en que se abrió el panel: abrirlo o recargarlo
+// muestra lo último que se trajo de Odoo, pero no va a buscarlo en el momento.
+function mostrarFechaDatos(iso, frecuencia){
+  const aviso = document.getElementById("avisoDatos"), d = iso ? new Date(iso) : null, hay = d && !isNaN(d);
+  document.getElementById("actualizado").textContent = hay ? fechaHora(iso) : "—";
+  aviso.style.display = hay ? "block" : "none";
+  if(!hay) return;
+  const viejo = Date.now() - d.getTime() > 26 * 3600000;
+  aviso.classList.toggle("aviso-datos--viejo", viejo);
+  aviso.innerHTML = viejo
+    ? `<b>Datos de Odoo al ${fechaHora(iso)}.</b> Hace más de un día que no se actualizan: avisá a DUE.`
+    : `<b>Datos de Odoo al ${fechaHora(iso)}.</b> Lo que se cargó después todavía no figura.${frecuencia ? ` Se actualiza ${escaparRs(frecuencia)}.` : ""} Para ver lo último, recargá la página.`;
+}
+
 // ================= CARGA INICIAL =================
 async function cargar(){
   const token = leerSesion();
@@ -3161,6 +3354,7 @@ async function cargar(){
           <button type="button" class="activo" data-gv="desempeno">Desempeño</button>
           <button type="button" data-gv="comision">Fijo + comisiones</button>
           <button type="button" data-gv="clientes">Clientes: cobros y anticipos</button>
+          <button type="button" data-gv="buscar">Mis clientes</button>
         </div>
         <div class="gv-parte" id="gv-desempeno">
         <div class="seccion-titulo">Desempeño comercial</div>
@@ -3199,6 +3393,15 @@ async function cargar(){
         <div class="gv-parte" id="gv-clientes" hidden>
         <div id="francoClientesCont"></div>
         </div>
+        <div class="gv-parte" id="gv-buscar" hidden>
+        <div class="seccion-titulo">Mis clientes</div>
+        <div class="buscador-cliente">
+          <label for="inputMiCliente" style="display:block; font-size:12px; font-weight:700; color:var(--texto-sec); margin-bottom:8px;">Buscá un cliente de Franco antes de llamarlo o visitarlo</label>
+          <input id="inputMiCliente" list="misClientesLista" placeholder="Escribí el nombre y elegilo de la lista" autocomplete="off">
+          <datalist id="misClientesLista"></datalist>
+        </div>
+        <div id="miClienteCont" style="margin-top:16px"></div>
+        </div>
       </div>
 
       <div class="pestana" id="pestana-cobros">
@@ -3220,9 +3423,12 @@ async function cargar(){
         <div class="filtros">
           <div class="filtros__grupo"><label for="fCobranzaQuien">Clientes</label>
             <select id="fCobranzaQuien"><option value="todos">Todos</option><option value="franco">Solo los de Franco</option></select></div>
+          <div class="filtros__grupo"><label for="fCobranzaUnidad">Unidad</label>
+            <select id="fCobranzaUnidad"><option value="todas">Todas</option><option>Cantera</option><option>Depósito</option><option value="Obra">Entrega en obra</option><option>Sin origen</option></select></div>
           <div class="filtros__grupo" style="align-self:flex-end"><button type="button" class="btn-descarga" onclick="imprimirCobranza()">Imprimir resumen de cobranza</button></div>
         </div>
         <div class="kpis" id="cobrosFrancoKpis"></div>
+        <div id="cobranzaUnidades"></div>
         <div class="panel panel--full">
           <h3>Saldo y cobrado por cliente</h3>
           <div class="panel__sub" id="cobrosFrancoSub"></div>
@@ -3305,6 +3511,7 @@ async function cargar(){
     renderTendencia();
     renderResumenMes();
     prepararCobros(data.permisos);
+    prepararMisClientes();
     restaurarParteGestion();
 
     ["fMes","fVendedor","fModalidad"].forEach(id=>{
@@ -3314,7 +3521,7 @@ async function cargar(){
       document.getElementById(id).addEventListener("change", renderComision);
     });
 
-    document.getElementById("actualizado").textContent = fechaHora(data.actualizado);
+    mostrarFechaDatos(data.datosOdoo, data.frecuenciaOdoo);
     document.getElementById("pie").style.display = "block";
 
   } catch(err){
